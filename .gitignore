@@ -1,0 +1,23 @@
+# Runtime output
+drills/
+
+# Secrets and local config
+.env
+.env.*
+*.kubeconfig
+kubeconfig*
+
+# Terraform
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Local scratch
+_lesson-tmp/
+.claude/settings.local.json
+.DS_Store
