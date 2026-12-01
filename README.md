@@ -15,15 +15,15 @@ It is not a quiz and not a tutorial. It is a drill.
 | Phase | Goal | Status |
 |---|---|---|
 | Design | Vision, architecture, scenarios, repo blueprint, decision log | ✅ Done (4 review rounds, 43 logged decisions) |
-| **P0 Foundations** | `make up` creates a local k3d cluster with Grafana reachable | ⏳ Next |
-| P1 Steady state | Shop + simulated traffic + dashboards + SLO alerts, 24 h green | Planned |
+| P0 Foundations | `make up` creates a local k3d cluster with Grafana reachable | ✅ Done (2026-12-01) |
+| **P1 Steady state** | Shop + simulated traffic + dashboards + SLO alerts, 24 h green | ⏳ Next |
 | P2 First drill | Drill engine + scenario S1 end-to-end + generated post-mortem | Planned |
 | P3 Depth | Scenarios S2 and S3 | Planned |
 | P3b AI Diagnostics | K8sGPT findings shown as a *possible cause*, never acting on the cluster | Planned |
 | P4 Reliability | Golden-path and anti-path bots in CI, 10/10 per scenario | Planned |
 | P5 Real users | External testers, feedback, iteration | Planned |
 
-**Today the repository contains the design documentation only. No component is implemented yet.** This table is updated as each phase lands.
+**Today:** one command builds a 3-node Kubernetes cluster with Prometheus, Alertmanager and Grafana, an API audit log, and local image caches. The shop, the traffic and the drills are not built yet. This table is updated as each phase lands.
 
 ---
 
@@ -71,11 +71,28 @@ Start with the [documentation index](docs/README.md).
 | [05 Iteration log](docs/05-iteration-log.md) | Every decision, why it was made, open questions, risks |
 | [AI Diagnostics guide](docs/guides/ai-diagnostics.md) | How K8sGPT findings will be shown and judged |
 
-## Prerequisites (for when P0 lands)
+## Quickstart
 
-- Docker, k3d, kubectl, Helm, make
-- 16 GB RAM recommended
-- Linux, macOS, or Windows with WSL2
+```bash
+make up                 # create the cluster and deploy everything built so far
+make status             # health check: nodes, namespaces, pods, Grafana, audit log, image caches
+make grafana-password   # then open http://grafana.localhost:8080 (user: admin)
+make down               # delete the cluster (image caches are kept)
+```
+
+| | Time (measured on the builder's laptop) |
+|---|---|
+| First `make up` ever | Downloads ~1 GB of images. Took 20–40 min on a slow connection |
+| Every later `make up` from scratch | ~4 min (images come from the local caches) |
+
+Run `make help` for all targets. Infrastructure details and known failure modes: [infra/README.md](infra/README.md).
+
+## Prerequisites
+
+- Docker (Docker Desktop on Windows/macOS) with at least 8 GB RAM
+- [k3d](https://k3d.io) v5.9+, kubectl, [Helm](https://helm.sh) v3.8+, GNU make
+- **Windows:** [Git for Windows](https://git-scm.com/download/win) (the Makefile runs its Git Bash)
+- Linux, macOS, or Windows 11 with Docker Desktop (WSL2). Only Windows 11 has been run so far.
 
 ## Author
 

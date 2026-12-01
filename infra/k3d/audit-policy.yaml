@@ -1,0 +1,32 @@
+# Kubernetes API audit policy (D-009).
+# Goal: record what humans and Faultline identities do to the cluster, without drowning in
+# node and controller chatter. Rules are evaluated top to bottom; the first match wins.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages:
+  - RequestReceived
+rules:
+  # Internal cluster noise: nodes, controllers and kube-system service accounts.
+  - level: None
+    users: ["system:kube-proxy", "system:kube-scheduler", "system:kube-controller-manager", "system:apiserver"]
+  - level: None
+    userGroups: ["system:nodes"]
+  - level: None
+    userGroups: ["system:serviceaccounts:kube-system"]
+  # Monitoring stack polls the API constantly.
+  - level: None
+    userGroups: ["system:serviceaccounts:observability"]
+  # Health and discovery endpoints.
+  - level: None
+    nonResourceURLs: ["/healthz*", "/livez*", "/readyz*", "/version", "/openapi*", "/api", "/apis", "/apis/*"]
+  - level: None
+    resources:
+      - group: "coordination.k8s.io"
+        resources: ["leases"]
+  # Never log Secret or ConfigMap bodies.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["secrets", "configmaps"]
+  # Everything else (kubectl get/describe/logs/exec/patch/scale/rollout…): who, what, when.
+  - level: Metadata

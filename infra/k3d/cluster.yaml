@@ -1,0 +1,67 @@
+# k3d cluster for Faultline (D-002: k3d is the only MVP runtime).
+# 1 server + 2 agents so scheduling and node-level signals look like a real cluster (02 §5).
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: faultline
+servers: 1
+agents: 2
+image: rancher/k3s:v1.35.5-k3s1   # pinned
+kubeAPI:
+  # Pin the API address. On Windows k3d may otherwise write host.docker.internal into
+  # kubeconfig, which can resolve to an address that refuses the connection.
+  host: "127.0.0.1"
+  hostIP: "127.0.0.1"
+  hostPort: "6550"
+ports:
+  # Traefik ingress → http://grafana.localhost:8080 (and the shop, from P1)
+  - port: 8080:80
+    nodeFilters:
+      - loadbalancer
+# Pre-created by scripts/cache.sh and NOT deleted with the cluster, so the image
+# caches on it keep their data across `make down` (D-046).
+network: faultline-net
+registries:
+  create:
+    name: faultline-registry
+    host: "0.0.0.0"
+    hostPort: "5001"
+  # Every pull goes through a local pull-through cache first (scripts/cache.sh).
+  # If a cache is down, containerd falls back to the upstream registry.
+  config: |
+    mirrors:
+      docker.io:
+        endpoint: ["http://faultline-cache-docker-io:5000"]
+      quay.io:
+        endpoint: ["http://faultline-cache-quay-io:5000"]
+      ghcr.io:
+        endpoint: ["http://faultline-cache-ghcr-io:5000"]
+      registry.k8s.io:
+        endpoint: ["http://faultline-cache-registry-k8s-io:5000"]
+files:
+  # Kubernetes API audit policy. The audit log is how learner actions reach the ledger (D-009).
+  - source: audit-policy.yaml
+    destination: /var/lib/rancher/k3s/server/audit-policy.yaml
+    nodeFilters:
+      - server:*
+options:
+  k3d:
+    wait: true
+    timeout: "180s"
+  k3s:
+    extraArgs:
+      # Kubernetes 1.35 refuses cgroup v1 hosts by default. Older Docker Desktop / WSL2
+      # setups still run cgroup v1, so allow it (warning only). Harmless on cgroup v2.
+      - arg: --kubelet-arg=fail-cgroupv1=false
+        nodeFilters: [server:*, agent:*]
+      - arg: --kube-apiserver-arg=audit-policy-file=/var/lib/rancher/k3s/server/audit-policy.yaml
+        nodeFilters: [server:*]
+      - arg: --kube-apiserver-arg=audit-log-path=/var/lib/rancher/k3s/server/logs/audit.log
+        nodeFilters: [server:*]
+      - arg: --kube-apiserver-arg=audit-log-maxsize=50
+        nodeFilters: [server:*]
+      - arg: --kube-apiserver-arg=audit-log-maxbackup=3
+        nodeFilters: [server:*]
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: true

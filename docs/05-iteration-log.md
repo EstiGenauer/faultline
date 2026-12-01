@@ -1,10 +1,11 @@
 # 05 — Iterative Refinement Protocol & Iteration Log
 
-> **Status:** Living · **Version:** v0.4 · **Round:** 4 · **Date:** 2026-11-25
+> **Status:** Living · **Version:** v0.5 · **Round:** 5 · **Date:** 2026-11-30
 > **Related:** [01](01-vision-and-prod-feel.md) · [02](02-architecture.md) · [03](03-scenarios-and-oncall-flow.md) · [04](04-repo-and-docs-structure.md) · [guides/ai-diagnostics](guides/ai-diagnostics.md)
-> **Decisions referenced:** all (D-001 … D-043)
+> **Decisions referenced:** all (D-001 … D-046)
 > **Round 3 changes (Architecture Review):** D-025 … D-032 promoted to Locked · D-033 … D-039 added (Locked) · Q-01, Q-06, Q-12 resolved · Round 3 entry with the 15-item traceability table (§4) · §1.1 status vocabulary aligned with 04 §4
 > **Round 4 changes (AI Diagnostics / K8sGPT):** D-040 … D-043 added · D-032 scope clarified (D-041) · Round 4 entry (§4) · Q-13 … Q-15 · A-09 … A-12 · R-07, R-08
+> **Round 5 changes (P0 built):** D-044, D-045, D-046 · Round 5 entry (§4) · A-05 validated · A-06 moved to P1
 
 This file is the **memory of the project**. Every piece of feedback, every new constraint and every realism tweak lands here first. Then it is applied to the affected docs. Nothing is silently changed or deleted.
 
@@ -97,6 +98,9 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 | D-041 | R4 | scope / refinement | **AI Diagnostics are visible to the learner during the drill**, as a separate, labelled channel that is **not a hint**. D-032 (hints = strategy only, answer-term lint) keeps applying to the `hint-engine` unchanged. It does **not** apply to K8sGPT output, which may name components, causes or fixes. Display rules: never "root cause", always "possible cause (unverified)". Analyzer findings and AI text are visually separate. The engineer marks each finding `verified` / `rejected` / `investigating`. No automatic action of any kind. | User choice (R4): "always visible in the drill" | 02 §2.4 · 03 §6.5 (new), §4.4 · 01 §6.2 | **Conflicts with Locked D-032 (§1 step 7).** Flagged and explicitly confirmed by the user in R4. Resolved as a **scope clarification**, not a supersede: D-032 still governs hints. **Accepted trade-off:** for faults that analyzers detect (crash, image, config errors), the drill gets easier. For the 3 MVP scenarios, the expectation is that analyzers see little or nothing (03 §4.4), which becomes a learning point. | **Accepted** (R4, user confirmed the D-032 conflict) |
 | D-042 | R4 | refinement | **Learner surface for diagnostics = Grafana + CLI** (refines D-012). A provisioned **AI Diagnostics** dashboard (linked from the Impact Board) shows status, findings and details. Grafana is read-only, so the engineer's actions go through the CLI: `faultline diag` (list), `diag show <id>`, `diag verify\|reject\|investigating <id> ["note"]`, `diag rerun` (rate-limited). No web console. | Fits D-012. A web console is an MVP non-goal (01 §6.2). | 02 §2.3, §2.4 · 04 §1 (dashboard) · `guides/ai-diagnostics.md` | Splits reading (Grafana) from acting (CLI). Grafana panels join Prometheus and Loki data, so the exact panel layout must be validated in implementation (A-10). | **Accepted** (R4, user choice) |
 | D-043 | R4 | scope | **Scenarios A/B/C (CrashLoopBackOff, ImagePullBackOff, missing config / Secret reference) are a *calibration suite*, not drills.** They run in a separate namespace `diag-calibration`, never page, never count as scenarios, and exist to **measure** what the installed K8sGPT version detects. Results are recorded from real runs. Nothing is fabricated. | Keeps D-015 / 01 §6.2 "exactly 3 deep scenarios" intact. Shallow faults that an analyzer names directly don't meet the 6-Question Standard (D-031). | 03 §4.4 · 04 §1, §6 | Calibration faults don't train on-call skills. They train *tool literacy* ("what can this tool see?"). | Proposed |
+| D-044 | 2026-11-30 / R5 | constraint | **Windows + Docker Desktop host support is built into P0, not left to the learner:** kubelet runs with `fail-cgroupv1=false` (Kubernetes 1.35 rejects cgroup v1 hosts by default); the k3d API is pinned to `127.0.0.1:6550`; on Windows the Makefile runs Git Bash explicitly; scripts set `MSYS_NO_PATHCONV=1`. | All four broke `make up` on the builder's Windows host during P0. A-02 says Windows is a supported host. | `infra/k3d/cluster.yaml`, `Makefile`, `scripts/lib.sh`, `infra/README.md` failure modes | Relies on a kubelet flag that upstream may remove with cgroup v1 support; then Docker Desktop must be on cgroup v2. Windows learners need Git for Windows. | Proposed |
+| D-045 | 2026-11-30 / R5 | refinement | **The API audit log stays inside the k3d server node** (`/var/lib/rancher/k3s/server/logs/audit.log`), not host-mounted. The future audit-tailer reads it in-cluster (hostPath on the server node). The policy file is injected with k3d `files:`. | A host mount from a Windows path with spaces is fragile; k3d `files:` + in-node log worked first time. The ledger already has its own host export (02 §7.1). | 02 §4.1 (learner-actions row) to be updated when the audit-tailer is built (P2) | audit-tailer must be scheduled on the server node | Proposed |
+| D-046 | 2026-12-01 / R5 | constraint | **Local pull-through image caches** (`scripts/cache.sh`): four `registry:3.0.0` containers in proxy mode (docker.io, quay.io, ghcr.io, registry.k8s.io) on a pre-created Docker network `faultline-net` that `make down` does not delete. k3s `registries.yaml` mirrors every pull through them, with fallback to upstream. | `make down` deletes the nodes and their images, so each `make up` re-downloaded ~1 GB (8+ min for Grafana). `k3d image import` was tried first and rejected: it packed a 1.6 GB tarball at a few MB/s and was slower than the internet. | `infra/k3d/cluster.yaml`, `scripts/cache.sh`, `make cache-clean`, `infra/README.md` | 4 extra small containers and disk space for cached images; cache entries expire after 30 days (`REGISTRY_PROXY_TTL=720h`) | Proposed |
 
 ---
 
@@ -202,6 +206,30 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 
 ---
 
+### Round 5 — 2026-11-30 — P0 Foundations built
+
+**Input:** "Start P0." Build `make up` → k3d cluster + Grafana reachable, push to GitHub, keep README and docs in sync on every change (new project skill `faultline-docs-sync`).
+
+**Built:** `Makefile` (`up`, `down`, `status`, `grafana-password`, `audit-tail`), `scripts/` (`lib.sh`, `up.sh`, `down.sh`, `status.sh`), `infra/k3d/cluster.yaml` (1 server + 2 agents, k3s `v1.35.5-k3s1`, registry `localhost:5001`, ingress `localhost:8080`), `infra/k3d/audit-policy.yaml`, `infra/k8s/base/` (four namespaces), `infra/helm-values/kube-prometheus-stack.yaml` (chart `94.3.0`, trimmed for k3s), `infra/README.md`.
+
+**Problems hit and fixed during the run (builder's Windows 11 + Docker Desktop host):**
+1. Agents never registered: kubelet refused the cgroup v1 host → D-044.
+2. kubeconfig pointed at `host.docker.internal`, connection refused → D-044.
+3. Grafana `OOMKilled` at a 256Mi limit on first start → limit raised to 512Mi.
+4. First install exceeded the Deployment progress deadline while images downloaded slowly; re-running `make up` completed it (idempotent).
+6. Every clean `make up` re-downloaded all images, because `make down` deletes them with the nodes. A preload with `k3d image import` was tried and was slower than the internet → pull-through caches, D-046.
+5. Windows `curl` could not write to `/dev/null` with path conversion off → shell redirect instead.
+
+**Verified (commands run, results observed):** `make up` exit 0; `make status` exit 0 (3 nodes Ready, 4 namespaces, all observability pods Ready, Grafana `/api/health` OK, audit log non-empty); Grafana login with the generated password returns the Prometheus and Alertmanager data sources and 25 dashboards; `kubectl get pods -n shop` appears in the audit log with verb, resource and user.
+
+**Timings (builder's laptop):** first `make up` with empty caches 20–41 min (one run hit the Helm timeout, so `up.sh` now retries up to 3 times; the retry path itself has not been exercised yet). `make up` from scratch with warm caches: **222 s**, exit 0, `make status` exit 0. `make up` on a running cluster: 51 s.
+
+**Assumptions:** A-05 validated (with D-045). A-06 **not yet tested**: needs the k6 workload, moved to P1.
+
+**Observed noise for P1:** on an idle cluster `Watchdog` fires (intended heartbeat) and `NodeClockNotSynchronising` goes pending on 2 nodes (node-exporter inside Docker). It must not page before P1 can exit.
+
+---
+
 ## 5. Change summary (latest round: R4)
 
 | Doc | Version | What changed (R4) |
@@ -265,8 +293,8 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 | A-02 | 16 GB host, Windows/WSL2 supported | 01 §8, 02 §5.1 | Measure in P1 |
 | A-03 | One learner, one active drill | 02 §9 | — |
 | A-04 | ~~Python/FastAPI~~ → now a Locked decision (D-036) | 02 §2.1 | Resolved R3 |
-| A-05 | k3d supports host-mounted apiserver audit logs | 02 §9 | P0 spike |
-| A-06 | k3s NetworkPolicy blocks k6 egress to the internet | 02 §9 | P0 negative test |
+| A-05 | k3d supports host-mounted apiserver audit logs | 02 §9 | **Validated R5 (P0)**: audit log works; kept in-node instead of host-mounted (D-045) |
+| A-06 | k3s NetworkPolicy blocks k6 egress to the internet | 02 §9 | P1 negative test (moved from P0 in R5: needs k6) |
 | A-07 | 60 min is enough for juniors with hints | 03 §11 | P5 |
 | A-08 | Compressed SLO windows are acceptable for learning | 03 §11 | Tester feedback |
 | A-09 | K8sGPT v0.4.41 `serve` exposes an analyze API with JSON `Result` output (kind, name, parentObject, errors, details) usable from the controller | 02 §2.4.1 | Diagnostics spike (before implementation) |
