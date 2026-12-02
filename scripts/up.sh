@@ -58,12 +58,16 @@ log "waiting for Grafana at ${GRAFANA_URL}"
 for _ in $(seq 1 60); do
   if curl -fsS "${GRAFANA_URL}/api/health" >/dev/null; then
     ok "Grafana is reachable"
-    echo
-    echo "  Grafana:  ${GRAFANA_URL}"
-    echo "  User:     admin"
-    echo "  Password: run 'make grafana-password'"
-    exit 0
+    grafana_ok=1
+    break
   fi
   sleep 5
 done
-fail "Grafana did not answer at ${GRAFANA_URL} within 5 minutes. Run 'make status'."
+[ "${grafana_ok:-0}" = 1 ] || fail "Grafana did not answer at ${GRAFANA_URL} within 5 minutes. Run 'make status'."
+
+# 6. The shop (Plane A)
+bash scripts/shop.sh
+
+echo
+echo "  Shop:     ${SHOP_URL}/products"
+echo "  Grafana:  ${GRAFANA_URL}  (user admin, password: make grafana-password)"

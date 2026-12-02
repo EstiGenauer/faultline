@@ -9,7 +9,7 @@ endif
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
-.PHONY: help up down status grafana-password audit-tail cache-clean
+.PHONY: help up down status shop test grafana-password audit-tail cache-clean
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-18s %s\n", $$1, $$2}'
@@ -22,6 +22,12 @@ down: ## Delete the cluster
 
 status: ## Health of the cluster and each plane
 	@bash scripts/status.sh
+
+shop: ## Build (if needed) and deploy only the shop: postgres, payments-sim, api
+	@bash scripts/shop.sh
+
+test: ## Run the shop API unit tests (creates app/api/.venv on first run)
+	@bash scripts/test.sh
 
 grafana-password: ## Print the Grafana admin password
 	@kubectl --context k3d-faultline -n observability get secret grafana-admin \

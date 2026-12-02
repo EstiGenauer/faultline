@@ -1,0 +1,57 @@
+# SIMULATED third-party payment provider (02 §2.1). Baseline: ~60 ms, ~0.2 % 5xx.
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-sim
+  labels: { app: payments-sim }
+spec:
+  selector: { app: payments-sim }
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-sim
+  labels: { app: payments-sim, app.kubernetes.io/part-of: faultline }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: payments-sim }
+  template:
+    metadata:
+      labels: { app: payments-sim, app.kubernetes.io/part-of: faultline }
+    spec:
+      containers:
+        - name: payments-sim
+          image: faultline-registry:5000/faultline/payments-sim:1.0.0
+          ports:
+            - name: http
+              containerPort: 8081
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: payments-sim
+  labels: { app: payments-sim }
+spec:
+  selector:
+    matchLabels: { app: payments-sim }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
