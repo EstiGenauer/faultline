@@ -1,12 +1,13 @@
 # 05 — Iterative Refinement Protocol & Iteration Log
 
-> **Status:** Living · **Version:** v0.6 · **Round:** 6 · **Date:** 2026-12-02
+> **Status:** Living · **Version:** v0.7 · **Round:** 7 · **Date:** 2026-12-02
 > **Related:** [01](01-vision-and-prod-feel.md) · [02](02-architecture.md) · [03](03-scenarios-and-oncall-flow.md) · [04](04-repo-and-docs-structure.md) · [guides/ai-diagnostics](guides/ai-diagnostics.md)
-> **Decisions referenced:** all (D-001 … D-050)
+> **Decisions referenced:** all (D-001 … D-054)
 > **Round 3 changes (Architecture Review):** D-025 … D-032 promoted to Locked · D-033 … D-039 added (Locked) · Q-01, Q-06, Q-12 resolved · Round 3 entry with the 15-item traceability table (§4) · §1.1 status vocabulary aligned with 04 §4
 > **Round 4 changes (AI Diagnostics / K8sGPT):** D-040 … D-043 added · D-032 scope clarified (D-041) · Round 4 entry (§4) · Q-13 … Q-15 · A-09 … A-12 · R-07, R-08
 > **Round 5 changes (P0 built):** D-044, D-045, D-046 · Round 5 entry (§4) · A-05 validated · A-06 moved to P1
 > **Round 6 changes (P1a shop built):** D-047 … D-050 · Round 6 entry (§4)
+> **Round 7 changes (P1b queue + worker built):** D-051 … D-054 · Round 7 entry (§4) · Q-16 · A-13 · A-02 partly measured
 
 This file is the **memory of the project**. Every piece of feedback, every new constraint and every realism tweak lands here first. Then it is applied to the affected docs. Nothing is silently changed or deleted.
 
@@ -106,6 +107,10 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 | D-048 | 2026-12-02 / R6 | refinement | **Edge SLI rules select routers by regex, not by literal name.** Traefik names CRD routers `<namespace>-<ingressroute>-<hash>@kubernetescrd`, so 03 §1.4's `router="shop-checkout@kubernetescrd"` will be written as `router=~"shop-shop-checkout-.*@kubernetescrd"`. To be verified against real Traefik metrics and applied to 03 §1.4 in P1d. | The literal names in 03 §1.4 do not exist in Traefik 3 | 03 §1.4 (P1d), `monitoring/prometheus/rules/` (P1d) | Regex selectors must be linted so two journeys never match the same router | Proposed |
 | D-049 | 2026-12-02 / R6 | refinement | **One IngressRoute object per journey** (`shop-checkout`, `shop-browse`, `shop-other`), not one IngressRoute with three routes. | Routes inside one IngressRoute share a name prefix and differ only by hash, so SLI rules could not tell checkout from browse. | `infra/k8s/base/shop/ingress.yaml` | Three objects instead of one | Proposed |
 | D-050 | 2026-12-02 / R6 | constraint | **Shop images are immutable, versioned releases in the local k3d registry.** Built from `app/`, pushed to `localhost:5001`, deployed as `faultline-registry:5000/faultline/<name>:<tag>`. An existing tag is never rebuilt (unless `FORCE_BUILD=1`). Versions live in `scripts/lib.sh`, and `make shop` fails if the manifests disagree. Schema + seed load through Postgres `docker-entrypoint-initdb.d` from a ConfigMap (no migration tool in MVP). | A tag must mean one behaviour: S1 rollback and `rollout history` are evidence only if `1.7.2` is always the same image. | `scripts/shop.sh`, `infra/k8s/base/shop/`, `app/README.md` | Image refs carry the registry host, so 03 S1's `set image … api=api:1.7.2` is written with the full ref when S1 is built (P2). Schema changes need a DB volume reset. | Proposed |
+| D-051 | 2026-12-02 / R7 | constraint | **The `order.confirm` quorum queue is declared with `x-delivery-limit: -1` (unlimited).** RabbitMQ 4.x gives quorum queues a **default delivery limit of 20**, which would silently drop or dead-letter a poison message and defuse S3. 03 S3 requires "no delivery-limit, no dead-letter exchange" at baseline. Both the api and the worker declare the same topology (exchange `orders`, direct; queue `order.confirm`), and a unit test checks they agree. | Measured: the management API reports `delivery_limit: unlimited` only with the explicit `-1` | `app/api/.../events.py`, `app/worker/worker.py` | A learner's fix (policy with `delivery-limit` + DLX) must override a queue argument: verify policy-vs-argument precedence when S3 is built | Proposed |
+| D-052 | 2026-12-02 / R7 | refinement | **Worker baseline `1.4.0` carries S3's dormant flaw from day one:** `prefetch=1`, and any processing error is `nack(requeue=true)`. Confirmation is idempotent (`UPDATE … WHERE confirmed_at IS NULL`); duplicates are acked without a second email. The api publishes **after** marking the order paid, with publisher confirms; if publishing fails the order stays paid-but-unconfirmed, which SLO-3 measures from the DB. No outbox in MVP. | 03 S3 says the flaw exists before the drill; 03 S2 lists `worker: 1.4.0` as baseline | `app/worker/`, `app/README.md` | A broker outage loses confirmations for orders paid meanwhile (realistic; visible in SLO-3) | Proposed |
+| D-053 | 2026-12-02 / R7 | refinement | **Pre-release exception to D-050:** in R7, before P1b was released, `api:1.7.2` was rebuilt to add the RabbitMQ publisher, and all four shop images once more to remove scenario hints from comments (D-054). That exposed the cost of mutable tags: **nodes kept running the old image under the same tag** (`IfNotPresent`). `FORCE_BUILD=1 make shop` now scales the affected Deployment to 0, evicts the tag from every node (`crictl rmi`), and redeploys. From now on a behaviour change gets a new tag. | Verified by digest: pods ran `86cd…` while the registry held `1174…`; after the fix both are `1174…` | `scripts/shop.sh` | Forced rebuilds cause a short outage of that component (dev-only) | Proposed |
+| D-054 | 2026-12-02 / R7 | constraint | **Code and comments baked into shop images carry no scenario hints.** No "flaw", scenario IDs or links to 03 inside `app/*/` source; the *why* of a version's behaviour lives only in the spoiler-bannered `app/api/VERSIONS.md`. Learner-facing READMEs (`app/`, `infra/`) describe behaviour without naming the trap. | Spoiler path found in R7: `kubectl exec … cat worker.py` during a drill would have shown "the dormant flaw S3 exposes". Reading code during an incident is legitimate; a comment that names the bug is not. | `app/`, `infra/README.md`, `app/api/VERSIONS.md`; a CI lint for scenario IDs in `app/` is added with `ci.yml` (P4) | Comments are less explanatory for maintainers, who must read VERSIONS.md | Proposed |
 
 ---
 
@@ -249,6 +254,22 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 
 ---
 
+### Round 7 — 2026-12-02 — P1b: queue, worker, email-sim, report-cron
+
+**Input:** "Continue to P1b."
+
+**Built:** RabbitMQ `4.1.4-management-alpine` StatefulSet (quorum queue `order.confirm`, per-object Prometheus metrics, management UI at `rabbitmq.localhost:8080`), `app/worker` (`1.4.0`, D-052) with 8 unit tests, `app/email-sim` (`1.0.0`), the api's RabbitMQ publisher (D-051), `report-cron` CronJob (`app/report-cron/finance-report.sql`, every 15 min), Secret `rabbitmq-auth`, `make test` now runs api + worker tests.
+
+**Problems hit and fixed:** (1) rebuilding `api:1.7.2` under the same tag left nodes on the old image → D-053. (2) RabbitMQ 4's default quorum delivery limit (20) would have defused S3 → D-051. (3) Spoilers: the first P1b drafts named the S3 mechanism in `app/README.md`, `infra/README.md` and in code comments baked into the images → moved to `VERSIONS.md`, comments neutralised, images rebuilt before release → D-054. (4) The api image also contained `.pyc` files compiled from the old comments: `.dockerignore` matched `__pycache__/` only at the top level → `**/__pycache__/` and `**/*.pyc` in every image; verified inside the running pods (0 `.pyc`, 0 files with scenario hints).
+
+**Verified (commands run, results observed):** `make test` 19 passed. 30 checkouts → 30 orders `confirmed`, payment-to-confirmation avg 0.053 s, max 0.15 s. Queue: `quorum`, 2 consumers, `delivery_limit: unlimited`. Prometheus `up=1` for api ×3, worker ×2, payments-sim, email-sim, rabbitmq. `report-cron` Job completed in 4 s. DB connections at idle: api 3, worker-stats 2 (well inside the 37 budget). Second `make shop` 8 s; `make status` exit 0. After the final rebuild: pod image digests equal the registry digests for api and worker; 15 more checkouts all confirmed (55 confirmed, 0 stuck).
+
+**Experiment (A-13):** one malformed message published as `partner-integration` (`order_id` missing). It looped at ~140 redeliveries/s with the expected `ValidationError: field 'order_id' required` log line, but 10 checkouts made meanwhile were all confirmed by the second worker → Q-16. Clean-up: workers scaled to 0, queue checked to hold only that message, purged, workers restored.
+
+**Data clean-up:** 42 test orders from P1a (paid before any worker existed, never published) were deleted so they cannot look like a stuck confirmation to SLO-3 later.
+
+---
+
 ## 5. Change summary (latest round: R4)
 
 | Doc | Version | What changed (R4) |
@@ -301,6 +322,7 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 | Q-13 | Should a learning signal flag an AI suggestion that was **applied without being verified** (e.g. a mutation matching the AI text while the finding is still `unverified`)? | Post-MVP | No signal. The debrief question in 03 §6.5 covers it. |
 | Q-14 | Should diagnostics be **enabled by default** (analyzers only), or opt-in? | Diagnostics phase | Enabled, `explain.backend = none` |
 | Q-15 | Should the post-mortem include a "What AI Diagnostics showed vs. what I found" section by default? | P2 | Yes, when diagnostics were enabled |
+| Q-16 | **S3 head-of-line blocking does not happen with the baseline's 2 workers (measured R7).** One poison message pins one consumer (~140 redeliveries/s); the other keeps confirming orders, so SLO-3 may never burn. Options: (a) S3 publishes one poison message per worker replica, (b) S3's baseline runs 1 worker, (c) the backlog only builds when traffic exceeds one worker's capacity (campaign profile). | P3 (S3) | Decide when S3 is built; re-measure with k6 traffic |
 
 ---
 
@@ -309,7 +331,7 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 | ID | Assumption | Where | Validate by |
 |---|---|---|---|
 | A-01 | Learners know basic kubectl / Grafana / SQL | 01 §1.2 | Tester feedback |
-| A-02 | 16 GB host, Windows/WSL2 supported | 01 §8, 02 §5.1 | Measure in P1 |
+| A-02 | 16 GB host, Windows/WSL2 supported | 01 §8, 02 §5.1 | Measure in P1. **R7, idle, no traffic:** shop pods ~530 MiB in total (estimate was ~1.5 GB); 3 k3d nodes ~3.9 GiB of a 7.6 GiB Docker VM. Re-measure under k6 load (P1c). |
 | A-03 | One learner, one active drill | 02 §9 | — |
 | A-04 | ~~Python/FastAPI~~ → now a Locked decision (D-036) | 02 §2.1 | Resolved R3 |
 | A-05 | k3d supports host-mounted apiserver audit logs | 02 §9 | **Validated R5 (P0)**: audit log works; kept in-node instead of host-mounted (D-045) |
@@ -319,6 +341,7 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 | A-09 | K8sGPT v0.4.41 `serve` exposes an analyze API with JSON `Result` output (kind, name, parentObject, errors, details) usable from the controller | 02 §2.4.1 | Diagnostics spike (before implementation) |
 | A-10 | Grafana can show findings from Prometheus (`faultline_diag_*`) and details from Loki in one dashboard | 02 §2.4.5 | Diagnostics spike |
 | A-11 | A small local model (Ollama, ~4B) fits the RAM budget next to the full stack | 02 §5.1 | Measure in the diagnostics spike |
+| A-13 | A nacked + requeued message on a RabbitMQ 4.1 quorum queue blocks the consumers behind it (03 S3 trigger) | 03 S3 | **Partly refuted (R7):** it pins the consumer that holds it, but with 2 consumers the other one keeps working. See Q-16. |
 | A-12 | K8sGPT analyzers work without read access to Secrets (they see the missing reference through Pod status / events) | 02 §3.2, 03 §4.4 | Calibration scenario C |
 
 ## 8. Risk register

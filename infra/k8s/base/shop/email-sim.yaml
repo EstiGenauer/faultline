@@ -1,0 +1,57 @@
+# SIMULATED email provider (02 §2.1). Accepts and logs; never sends real email.
+apiVersion: v1
+kind: Service
+metadata:
+  name: email-sim
+  labels: { app: email-sim }
+spec:
+  selector: { app: email-sim }
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: email-sim
+  labels: { app: email-sim, app.kubernetes.io/part-of: faultline }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: email-sim }
+  template:
+    metadata:
+      labels: { app: email-sim, app.kubernetes.io/part-of: faultline }
+    spec:
+      containers:
+        - name: email-sim
+          image: faultline-registry:5000/faultline/email-sim:1.0.0
+          ports:
+            - name: http
+              containerPort: 8082
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: email-sim
+  labels: { app: email-sim }
+spec:
+  selector:
+    matchLabels: { app: email-sim }
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

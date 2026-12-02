@@ -1,11 +1,11 @@
 # infra
 
-**Plane:** all   **Status:** draft (P0, P1a)
+**Plane:** all   **Status:** draft (P0, P1a, P1b)
 
 ## Purpose
 Creates and configures the local Kubernetes cluster that every Faultline plane runs on, and installs the shared platform pieces (namespaces, observability stack). Everything here is code: the cluster can be deleted and rebuilt from this folder with `make up`.
 
-## What exists today (P0 + P1a)
+## What exists today (P0 + P1a + P1b)
 
 | Path | What it does |
 |---|---|
@@ -13,8 +13,8 @@ Creates and configures the local Kubernetes cluster that every Faultline plane r
 | `../scripts/cache.sh` | Four pull-through image caches (`registry:3.0.0`, proxy mode) for docker.io, quay.io, ghcr.io and registry.k8s.io, on Docker network `faultline-net`. They survive `make down`, so only the first `make up` downloads images (D-046) |
 | `k3d/audit-policy.yaml` | Kubernetes API audit policy. Records who did what to the cluster at `Metadata` level, drops node/controller noise, never logs Secret or ConfigMap bodies (D-009) |
 | `k8s/base/` | Kustomize base. Today: the four namespaces `shop`, `traffic`, `observability`, `faultline-system` (D-004) |
-| `k8s/base/shop/` | Plane A workloads in ns `shop` (P1a): Postgres StatefulSet (`postgres:17.2-alpine`, `max_connections=40`, 1 Gi PVC), payments-sim, api (3 replicas, `maxSurge: 0`), ServiceMonitors, and three Traefik IngressRoutes, one per customer journey: `shop-checkout`, `shop-browse`, `shop-other` (D-049). Applied by `scripts/shop.sh` |
-| `../scripts/shop.sh` | Builds missing shop images, pushes them to the local registry, creates Secret `postgres-auth` (random password) and ConfigMap `shop-db-schema` (from `app/db/schema.sql`), deploys, smoke-tests `http://shop.localhost:8080/products` |
+| `k8s/base/shop/` | Plane A workloads in ns `shop`: Postgres StatefulSet (`postgres:17.2-alpine`, `max_connections=40`, 1 Gi PVC), RabbitMQ StatefulSet (`rabbitmq:4.1.4-management-alpine`, 1 Gi PVC, UI IngressRoute `rabbitmq-ui`), payments-sim, email-sim, api (3 replicas, `maxSurge: 0`), worker (2 replicas), report-cron CronJob, ServiceMonitors / PodMonitor, and three Traefik IngressRoutes, one per customer journey: `shop-checkout`, `shop-browse`, `shop-other` (D-049). Applied by `scripts/shop.sh` |
+| `../scripts/shop.sh` | Builds missing shop images, pushes them to the local registry, creates Secrets `postgres-auth` and `rabbitmq-auth` (random passwords) and ConfigMaps `shop-db-schema`, `report-sql` (from `app/`), deploys, smoke-tests `http://shop.localhost:8080/products` |
 | `helm-values/kube-prometheus-stack.yaml` | Trimmed kube-prometheus-stack (chart `94.3.0`, pinned in `scripts/lib.sh`): Prometheus, Alertmanager, Grafana, kube-state-metrics, node-exporter |
 
 Planned, not built yet: RBAC (`oncall`, `injector`, `verifier`, `diagnostics`), NetworkPolicies, `overlays/` (local, ci, aws), Loki + Alloy, `terraform/aws/`.
@@ -26,14 +26,15 @@ Planned, not built yet: RBAC (`oncall`, `injector`, `verifier`, `diagnostics`), 
 | Kubernetes API | `https://127.0.0.1:6550` (kubectl context `k3d-faultline`) |
 | Grafana | http://grafana.localhost:8080 (user `admin`, password: `make grafana-password`) |
 | Shop | http://shop.localhost:8080 (api routes in `app/README.md`) |
+| RabbitMQ management UI | http://rabbitmq.localhost:8080 (user `shop`, password in Secret `shop/rabbitmq-auth`) |
 | Image registry | `localhost:5001` from the host (push), `faultline-registry:5000` inside the cluster (manifests use `faultline-registry:5000/faultline/<name>:<tag>`) |
 | Image caches | containers `faultline-cache-*` on network `faultline-net`, used by k3s as registry mirrors |
 | API audit log | `/var/lib/rancher/k3s/server/logs/audit.log` inside node `k3d-faultline-server-0` (`make audit-tail`) |
 
 ## Configuration
 - Chart version: `KPS_VERSION` in `scripts/lib.sh` (overridable by env var).
-- Shop image versions: `API_VERSION`, `PAYMENTS_SIM_VERSION` in `scripts/lib.sh`. `make shop` fails if the manifests deploy a different tag. Existing tags are not rebuilt (`FORCE_BUILD=1` to override).
-- Postgres password: random, generated on first `make shop`, stored only in Secret `shop/postgres-auth`.
+- Shop image versions: `API_VERSION`, `PAYMENTS_SIM_VERSION`, `WORKER_VERSION`, `EMAIL_SIM_VERSION` in `scripts/lib.sh`. `make shop` fails if the manifests deploy a different tag. Existing tags are not rebuilt (`FORCE_BUILD=1` to override).
+- Postgres and RabbitMQ passwords: random, generated on first `make shop`, stored only in Secrets `shop/postgres-auth` and `shop/rabbitmq-auth`.
 - Grafana admin password: random, generated on first `make up`, stored only in Secret `observability/grafana-admin`.
 - Resource requests/limits for every observability component are set in the Helm values (laptop budget, 02 §5.1).
 
@@ -41,8 +42,8 @@ Planned, not built yet: RBAC (`oncall`, `injector`, `verifier`, `diagnostics`), 
 
 ```bash
 make up        # create cluster + deploy (idempotent, safe to re-run)
-make shop      # deploy only the shop (7 s when images exist)
-make test      # api unit tests, no cluster needed
+make shop      # deploy only the shop (~8 s when images exist)
+make test      # api + worker unit tests, no cluster needed
 make status    # nodes, namespaces, observability pods, Grafana, audit log
 make down      # delete cluster and registry (image caches are kept)
 make cache-clean  # delete the image caches too (next make up downloads everything again)
@@ -64,7 +65,8 @@ make cache-clean  # delete the image caches too (next make up downloads everythi
 | Grafana unreachable | Pod not ready yet, or port 8080 in use | `make status`; free port 8080 |
 | `make shop` rebuilds images that already exist | `curl -o /dev/null` fails with Windows curl, so the registry check always failed | Already handled: shell redirect instead of `-o /dev/null` |
 | Schema changes in `app/db/schema.sql` are ignored | Postgres runs init scripts only on an empty data volume | `kubectl -n shop delete statefulset postgres` + `delete pvc data-postgres-0`, then `make shop` (deletes all orders). A reset target comes with the drill engine |
+| Pods run old code after `FORCE_BUILD=1` | Nodes do not re-pull a tag they already have (`IfNotPresent`) | Already handled: forced rebuilds scale the Deployment to 0, evict the tag from every node, redeploy (D-053). Compare `kubectl get pod -o jsonpath='{..imageID}'` with the registry digest |
 | `make` / `k3d` not found in a new terminal | winget adds them to PATH only for new sessions | Open a new terminal after installing |
 
 ## Related decisions
-D-002 (k3d only), D-004 (namespaces), D-047 … D-050 (shop deployment), D-009 (audit log as learner-action source), D-044 (Windows host support), D-045 (audit log in-node), D-046 (image caches), 02 §5 (runtime), 02 §8 (tech choices).
+D-002 (k3d only), D-004 (namespaces), D-047 … D-053 (shop deployment), D-009 (audit log as learner-action source), D-044 (Windows host support), D-045 (audit log in-node), D-046 (image caches), 02 §5 (runtime), 02 §8 (tech choices).

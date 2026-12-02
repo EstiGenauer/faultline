@@ -19,7 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from . import config, logs
 from .db import Database, cart_items, carts, coupons, make_engine, orders, products
-from .events import LogOnlyPublisher, Publisher
+from .events import LogOnlyPublisher, Publisher, RabbitPublisher
 from .metrics import Metrics
 from .payments import PaymentError, PaymentsClient
 
@@ -69,7 +69,8 @@ def create_app(settings: config.Settings | None = None, *, payments_transport=No
     db = Database(make_engine(settings), metrics, settings.pool_size)
     payments = PaymentsClient(settings.payment_url, settings.payment_timeout_s, metrics,
                               transport=payments_transport)
-    publisher = publisher or LogOnlyPublisher()
+    if publisher is None:
+        publisher = RabbitPublisher(settings.amqp_url, metrics) if settings.amqp_url else LogOnlyPublisher()
 
     app = FastAPI(title="Faultline Demo Shop API", version=settings.version,
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -235,7 +236,7 @@ def create_app(settings: config.Settings | None = None, *, payments_transport=No
             conn.execute(update(orders).where(orders.c.id == order_id).values(
                 status="paid", payment_id=charge.payment_id, paid_at=paid_at))
         metrics.orders_paid.inc()
-        publisher.order_paid(order_id)
+        publisher.order_paid({"order_id": order_id, "customer_id": cart["customer_id"], "total_cents": total})
         log.info("order paid", extra={"order_id": order_id, "total_cents": total})
         return {"order_id": order_id, "status": "paid", "total_cents": total}
 

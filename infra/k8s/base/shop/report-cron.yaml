@@ -1,0 +1,44 @@
+# "Finance report" every 15 minutes: realistic background noise (02 §2.1, 03 S1 noise).
+# Uses 1 of the 2 DB connections budgeted for it (03 S2). ConfigMap report-sql is
+# created by scripts/shop.sh from app/report-cron/finance-report.sql.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: report-cron
+  labels: { app: report-cron, app.kubernetes.io/part-of: faultline }
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels: { app: report-cron }
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: report
+              image: postgres:17.2-alpine
+              command: ["psql", "-v", "ON_ERROR_STOP=1", "-q", "-f", "/sql/finance-report.sql"]
+              env:
+                - { name: PGHOST, value: postgres }
+                - { name: PGUSER, value: shop }
+                - { name: PGDATABASE, value: shop }
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: postgres-auth, key: password }
+              resources:
+                requests: { cpu: 20m, memory: 32Mi }
+                limits: { memory: 64Mi }
+              volumeMounts:
+                - name: sql
+                  mountPath: /sql
+                  readOnly: true
+          volumes:
+            - name: sql
+              configMap:
+                name: report-sql

@@ -1,9 +1,9 @@
 """Database access: SQLAlchemy Core tables and a bounded connection pool.
 
-The pool is deliberately small and has no overflow (03 S2 connection budget, D-035):
-3 api replicas x pool_size must fit inside Postgres' 37 usable connections.
+The pool has a fixed size and no overflow, so the total number of connections
+(replicas x pool size) stays inside what Postgres allows.
 The production schema and seed data live in app/db/schema.sql; these table
-definitions must match it (tests/test_schema.py checks the table names).
+definitions must match it (tests/test_api.py checks tables and columns).
 """
 from __future__ import annotations
 

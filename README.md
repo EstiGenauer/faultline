@@ -16,14 +16,14 @@ It is not a quiz and not a tutorial. It is a drill.
 |---|---|---|
 | Design | Vision, architecture, scenarios, repo blueprint, decision log | ✅ Done (4 review rounds, 43 logged decisions) |
 | P0 Foundations | `make up` creates a local k3d cluster with Grafana reachable | ✅ Done (2026-12-01) |
-| **P1 Steady state** | Shop + simulated traffic + dashboards + SLO alerts, 24 h green | 🔨 In progress: P1a shop deployed (2026-12-02). Next: P1b queue + worker, P1c traffic, P1d SLOs + dashboards, P1e 24 h run |
+| **P1 Steady state** | Shop + simulated traffic + dashboards + SLO alerts, 24 h green | 🔨 In progress: P1a shop and P1b order confirmation deployed (2026-12-02). Next: P1c traffic, P1d SLOs + dashboards, P1e 24 h run |
 | P2 First drill | Drill engine + scenario S1 end-to-end + generated post-mortem | Planned |
 | P3 Depth | Scenarios S2 and S3 | Planned |
 | P3b AI Diagnostics | K8sGPT findings shown as a *possible cause*, never acting on the cluster | Planned |
 | P4 Reliability | Golden-path and anti-path bots in CI, 10/10 per scenario | Planned |
 | P5 Real users | External testers, feedback, iteration | Planned |
 
-**Today:** one command builds a 3-node Kubernetes cluster with Prometheus, Alertmanager and Grafana, an API audit log, local image caches, and the shop itself: the api (3 replicas), PostgreSQL and a simulated payment provider, reachable at http://shop.localhost:8080 and scraped by Prometheus. Order confirmation (queue + worker), simulated traffic, SLO alerts and the drills are not built yet. This table is updated as each phase lands.
+**Today:** one command builds a 3-node Kubernetes cluster with Prometheus, Alertmanager and Grafana, an API audit log, local image caches, and the shop itself: the api (3 replicas), PostgreSQL, a simulated payment provider, and order confirmation through RabbitMQ (2 workers + a simulated email provider), plus a 15-minute "finance report" job as background noise. The shop answers at http://shop.localhost:8080, the RabbitMQ UI at http://rabbitmq.localhost:8080, and Prometheus scrapes every component. Simulated traffic, SLO alerts, dashboards and the drills are not built yet. This table is updated as each phase lands.
 
 ---
 
@@ -77,7 +77,7 @@ Start with the [documentation index](docs/README.md).
 make up                 # create the cluster and deploy everything built so far
 make status             # health check: nodes, namespaces, pods, Grafana, shop, audit log, image caches
 make shop               # (re)deploy only the shop; then open http://shop.localhost:8080/products
-make test               # shop API unit tests (needs Python 3.12+, no cluster)
+make test               # shop api + worker unit tests (needs Python 3.12+, no cluster)
 make grafana-password   # then open http://grafana.localhost:8080 (user: admin)
 make down               # delete the cluster (image caches are kept)
 ```

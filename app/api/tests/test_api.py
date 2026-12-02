@@ -21,8 +21,8 @@ class RecordingPublisher:
     def __init__(self):
         self.sent: list[str] = []
 
-    def order_paid(self, order_id: str) -> None:
-        self.sent.append(order_id)
+    def order_paid(self, order: dict) -> None:
+        self.sent.append(order["order_id"])
 
 
 def settings(**over) -> Settings:

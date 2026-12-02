@@ -1,19 +1,23 @@
 # app
 
-**Plane:** A (simulated production)   **Status:** draft (P1a)
+**Plane:** A (simulated production)   **Status:** draft (P1a + P1b)
 
 ## Purpose
 The Faultline Demo Shop: a small, fictional online shop that runs in namespace `shop` and is the system learners are on call for. It behaves like a real service (real HTTP, a real database, a real third-party dependency, JSON logs, Prometheus metrics) so that incidents look and feel real. Everything customer-related is **simulated** and labelled as such (`sim_*` metrics, `[SIM]` messages, `sim_pay_*` payment ids).
 
-## What exists today (P1a)
+## What exists today (P1a + P1b)
 
 | Path | Component | What it does |
 |---|---|---|
 | `api/` | **api** (Python 3.13, FastAPI, SQLAlchemy, psycopg 3) | The shop backend. Image `faultline/api:1.7.2`, 3 replicas |
 | `payments-sim/` | **payments-sim** (FastAPI) | SIMULATED payment provider. ~60 ms median latency with a long tail, ~0.2 % 5xx (baseline noise). Image `faultline/payments-sim:1.0.0` |
 | `db/schema.sql` | **postgres** schema + seed | 5 tables, 24 products, 6 coupons (3 valid, 3 expired). Loaded once when the data volume is empty |
+| `worker/` | **worker** (Python, pika, psycopg 3) | Consumes `order.confirm` (`prefetch=1`), sends the email through email-sim, marks the order confirmed. Image `faultline/worker:1.4.0`, 2 replicas |
+| `email-sim/` | **email-sim** (FastAPI) | SIMULATED email provider: accepts and logs, never sends. Image `faultline/email-sim:1.0.0` |
+| `report-cron/finance-report.sql` | **report-cron** | Heavy "finance report" query, every 15 min. Background noise only (slow-query log) |
+| (RabbitMQ image) | **rabbitmq** | `rabbitmq:4.1.4-management-alpine`, quorum queue `order.confirm`. Manifest in `infra/k8s/base/shop/rabbitmq.yaml` |
 
-Planned, not built yet: `worker/` and `email-sim/` (order confirmation through RabbitMQ, P1b), the `report-cron` noise job (P1b), `postgres_exporter` custom queries for SLO-3 (P1d), scenario image versions (P2/P3).
+Planned, not built yet: `postgres_exporter` custom queries for SLO-3 (P1d), simulated customers (k6, P1c), scenario image versions (P2/P3).
 
 ## Interfaces
 
@@ -33,7 +37,11 @@ Expected business errors are 4xx, so they never count against an SLO (03 §1.4).
 
 **Logs:** one JSON line per request (`ts`, `level`, `msg`, `request_id`, `method`, `route`, `status`, `duration_ms`). `X-Request-ID` is accepted, generated if missing, returned on every response and forwarded to payments-sim. Payment failures log `payment client error: <reason> (<url>)`.
 
-**order.confirm:** after payment the api calls a publisher. In P1a it only logs `order.confirm not published` (no queue yet), so paid orders stay unconfirmed until P1b.
+**order.confirm flow:** after marking the order paid, the api publishes to exchange `orders` (direct) → quorum queue `order.confirm` (`x-delivery-limit: -1`, D-051), with publisher confirms. Message: body `{order_id, customer_id, total_cents}`, `message_id=order:<order_id>`, headers `publisher=shop-api`, `schema_version=1`, persistent. If publishing fails twice, the order stays paid-but-unconfirmed (logged, `order_confirm_published_total{outcome="error"}`).
+
+**worker:** for each message: validate → skip if already confirmed (duplicate, acked) → POST email-sim `/send` → `UPDATE orders SET confirmed_at = now() WHERE id = … AND confirmed_at IS NULL` → ack. Errors are logged as `processing failed, requeueing: <reason>` with `message_id`; maintainers: the exact error-handling policy is in `api/VERSIONS.md` (⚠️ spoilers). Metrics on `:9000`: `app_version_info`, `messages_processed_total{result}`, `messages_failed_total{reason}`, `message_processing_seconds`, `oldest_unconfirmed_order_age_seconds` (diagnosis only; SLO-3 will read the DB through `postgres_exporter`). email-sim: `emails_sent_total`.
+
+**RabbitMQ management UI:** http://rabbitmq.localhost:8080, user `shop`, password: `kubectl -n shop get secret rabbitmq-auth -o jsonpath='{.data.password}' | base64 -d`. Metrics on `:15692/metrics` (per queue).
 
 ## Configuration
 
@@ -44,8 +52,10 @@ Expected business errors are 4xx, so they never count against an SLO (03 §1.4).
 | `DB_POOL_TIMEOUT_SECONDS` | `5` | `api-config` | Wait for a free pooled connection |
 | `DATABASE_URL` | SQLite in memory (tests) | Deployment, password from Secret `postgres-auth` | |
 | `PAYMENT_TIMEOUT_SECONDS` | `3` | — | |
-| `AMQP_URL` | empty | — (P1b) | Empty = log-only publisher |
+| `AMQP_URL` | empty | Deployment, password from Secret `rabbitmq-auth` | Empty = log-only publisher (unit tests) |
 | `APP_VERSION` | `dev` | baked into the image at build time | Always equals the image tag |
+
+worker: `AMQP_URL`, `DATABASE_URL`, `EMAIL_URL` (`http://email-sim:8082`), `PREFETCH` (1), `METRICS_PORT` (9000). email-sim: `EMAIL_LATENCY_MEDIAN_MS` (25).
 
 payments-sim: `PAYMENTS_ERROR_RATE` (0.002), `PAYMENTS_LATENCY_MEDIAN_MS` (60), `PAYMENTS_LATENCY_SIGMA` (0.5), `PAYMENTS_LATENCY_CAP_MS` (1500).
 
@@ -54,7 +64,7 @@ Image versions are set in `scripts/lib.sh` (`API_VERSION`, `PAYMENTS_SIM_VERSION
 ## How to run & test
 
 ```bash
-make test     # api unit tests: in-memory SQLite + fake payment provider, no cluster needed
+make test     # api + worker unit tests: in-memory SQLite, fake payment provider, fake broker; no cluster needed
 make shop     # build missing images, push to localhost:5001, deploy to ns shop, smoke-test the edge
 curl http://shop.localhost:8080/products
 ```
@@ -69,7 +79,7 @@ curl -s -X POST $S/checkout -H 'content-type: application/json' \
   -d "{\"cart_id\":\"$(echo $CART | python -c 'import sys,json;print(json.load(sys.stdin)["cart_id"])')\",\"coupon_code\":\"WELCOME10\"}"
 ```
 
-To change api code: bump `API_VERSION` in `scripts/lib.sh` and the tag in `infra/k8s/base/shop/api.yaml`, then `make shop`. To rebuild an existing tag anyway: `FORCE_BUILD=1 make shop`.
+To change code: bump the version in `scripts/lib.sh` and the tag in the matching manifest, then `make shop`. A behaviour change always gets a new tag. `FORCE_BUILD=1 make shop` rebuilds existing tags anyway; because nodes never re-pull a tag they have, it scales each rebuilt Deployment to 0, evicts the tag from every node and redeploys (short outage, dev only, D-053).
 
 ## Failure modes
 
@@ -78,7 +88,8 @@ To change api code: bump `API_VERSION` in `scripts/lib.sh` and the tag in `infra
 | Checkout 502 `PaymentFailed` | payments-sim unreachable / 5xx twice in a row | edge 5xx on the checkout router, `sim_failed_checkouts_total`, log `payment client error` |
 | Requests hang, then 500 | DB pool exhausted (`QueuePool limit of size 8 overflow 0 reached`) | `db_pool_in_use` = `db_pool_size`, `db_pool_wait_seconds`, log |
 | Pod not Ready | Database unreachable | `/readyz` 503, Service drops the pod |
-| Paid orders never confirmed | Expected in P1a: no worker yet | `orders.confirmed_at` is NULL |
+| Paid orders never confirmed | Queue or worker down, publish failed, or a message that always fails | `orders.confirmed_at` NULL, queue depth / unacked in the RabbitMQ UI, worker log `processing failed, requeueing` |
+| Same email twice | Redelivery after the email was sent but before the DB update | email-sim log; the order itself is confirmed once |
 
 ## Related decisions
-D-033 (SLIs from edge/DB), D-035 (connection budget), D-036 (Python + FastAPI + SQLAlchemy), D-047 … D-050 (P1a).
+D-016 (RabbitMQ quorum queues), D-033 (SLIs from edge/DB), D-035 (connection budget), D-036 (Python + FastAPI + SQLAlchemy), D-047 … D-050 (P1a), D-051 … D-053 (P1b).
