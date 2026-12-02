@@ -1,0 +1,46 @@
+# Edge routing for http://shop.localhost:8080 (02 §2.1).
+# One Traefik router per customer journey, because page SLIs are measured per router
+# at the edge (03 §1.4, D-033). One IngressRoute per journey keeps the router names
+# readable: Traefik names them shop-<name>-<hash>@kubernetescrd.
+# The probe router (shop-probe) and custom latency buckets arrive with the SLO rules (P1d).
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: shop-checkout
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`shop.localhost`) && Method(`POST`) && Path(`/checkout`)
+      priority: 30
+      services:
+        - name: api
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: shop-browse
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`shop.localhost`) && Method(`GET`) && PathPrefix(`/products`)
+      priority: 30
+      services:
+        - name: api
+          port: 80
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: shop-other
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`shop.localhost`)
+      priority: 10
+      services:
+        - name: api
+          port: 80

@@ -1,0 +1,10 @@
+# Plane A, simulated production (ns: shop). Applied by scripts/shop.sh after the
+# Secret postgres-auth and the ConfigMap shop-db-schema exist.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: shop
+resources:
+  - postgres.yaml
+  - payments-sim.yaml
+  - api.yaml
+  - ingress.yaml

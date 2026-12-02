@@ -1,11 +1,12 @@
 # 05 — Iterative Refinement Protocol & Iteration Log
 
-> **Status:** Living · **Version:** v0.5 · **Round:** 5 · **Date:** 2026-11-30
+> **Status:** Living · **Version:** v0.6 · **Round:** 6 · **Date:** 2026-12-02
 > **Related:** [01](01-vision-and-prod-feel.md) · [02](02-architecture.md) · [03](03-scenarios-and-oncall-flow.md) · [04](04-repo-and-docs-structure.md) · [guides/ai-diagnostics](guides/ai-diagnostics.md)
-> **Decisions referenced:** all (D-001 … D-046)
+> **Decisions referenced:** all (D-001 … D-050)
 > **Round 3 changes (Architecture Review):** D-025 … D-032 promoted to Locked · D-033 … D-039 added (Locked) · Q-01, Q-06, Q-12 resolved · Round 3 entry with the 15-item traceability table (§4) · §1.1 status vocabulary aligned with 04 §4
 > **Round 4 changes (AI Diagnostics / K8sGPT):** D-040 … D-043 added · D-032 scope clarified (D-041) · Round 4 entry (§4) · Q-13 … Q-15 · A-09 … A-12 · R-07, R-08
 > **Round 5 changes (P0 built):** D-044, D-045, D-046 · Round 5 entry (§4) · A-05 validated · A-06 moved to P1
+> **Round 6 changes (P1a shop built):** D-047 … D-050 · Round 6 entry (§4)
 
 This file is the **memory of the project**. Every piece of feedback, every new constraint and every realism tweak lands here first. Then it is applied to the affected docs. Nothing is silently changed or deleted.
 
@@ -101,6 +102,10 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 | D-044 | 2026-11-30 / R5 | constraint | **Windows + Docker Desktop host support is built into P0, not left to the learner:** kubelet runs with `fail-cgroupv1=false` (Kubernetes 1.35 rejects cgroup v1 hosts by default); the k3d API is pinned to `127.0.0.1:6550`; on Windows the Makefile runs Git Bash explicitly; scripts set `MSYS_NO_PATHCONV=1`. | All four broke `make up` on the builder's Windows host during P0. A-02 says Windows is a supported host. | `infra/k3d/cluster.yaml`, `Makefile`, `scripts/lib.sh`, `infra/README.md` failure modes | Relies on a kubelet flag that upstream may remove with cgroup v1 support; then Docker Desktop must be on cgroup v2. Windows learners need Git for Windows. | Proposed |
 | D-045 | 2026-11-30 / R5 | refinement | **The API audit log stays inside the k3d server node** (`/var/lib/rancher/k3s/server/logs/audit.log`), not host-mounted. The future audit-tailer reads it in-cluster (hostPath on the server node). The policy file is injected with k3d `files:`. | A host mount from a Windows path with spaces is fragile; k3d `files:` + in-node log worked first time. The ledger already has its own host export (02 §7.1). | 02 §4.1 (learner-actions row) to be updated when the audit-tailer is built (P2) | audit-tailer must be scheduled on the server node | Proposed |
 | D-046 | 2026-12-01 / R5 | constraint | **Local pull-through image caches** (`scripts/cache.sh`): four `registry:3.0.0` containers in proxy mode (docker.io, quay.io, ghcr.io, registry.k8s.io) on a pre-created Docker network `faultline-net` that `make down` does not delete. k3s `registries.yaml` mirrors every pull through them, with fallback to upstream. | `make down` deletes the nodes and their images, so each `make up` re-downloaded ~1 GB (8+ min for Grafana). `k3d image import` was tried first and rejected: it packed a 1.6 GB tarball at a few MB/s and was slower than the internet. | `infra/k3d/cluster.yaml`, `scripts/cache.sh`, `make cache-clean`, `infra/README.md` | 4 extra small containers and disk space for cached images; cache entries expire after 30 days (`REGISTRY_PROXY_TTL=720h`) | Proposed |
+| D-047 | 2026-12-02 / R6 | refinement | **P1 steady state runs `api:1.7.2`, the clean baseline.** Scenario versions (`1.7.3`, `1.8.0`) are built with their scenarios. 03 S2's `baseline_versions: api 1.7.3` still holds *for an S2 drill*: the drill runner deploys it before arming. | The 24 h steady-state run (P1 exit) must not depend on a dormant bug. | `app/api/VERSIONS.md`, `scripts/lib.sh` | S2 must deploy 1.7.3 during pre-flight, which costs a rollout | Proposed |
+| D-048 | 2026-12-02 / R6 | refinement | **Edge SLI rules select routers by regex, not by literal name.** Traefik names CRD routers `<namespace>-<ingressroute>-<hash>@kubernetescrd`, so 03 §1.4's `router="shop-checkout@kubernetescrd"` will be written as `router=~"shop-shop-checkout-.*@kubernetescrd"`. To be verified against real Traefik metrics and applied to 03 §1.4 in P1d. | The literal names in 03 §1.4 do not exist in Traefik 3 | 03 §1.4 (P1d), `monitoring/prometheus/rules/` (P1d) | Regex selectors must be linted so two journeys never match the same router | Proposed |
+| D-049 | 2026-12-02 / R6 | refinement | **One IngressRoute object per journey** (`shop-checkout`, `shop-browse`, `shop-other`), not one IngressRoute with three routes. | Routes inside one IngressRoute share a name prefix and differ only by hash, so SLI rules could not tell checkout from browse. | `infra/k8s/base/shop/ingress.yaml` | Three objects instead of one | Proposed |
+| D-050 | 2026-12-02 / R6 | constraint | **Shop images are immutable, versioned releases in the local k3d registry.** Built from `app/`, pushed to `localhost:5001`, deployed as `faultline-registry:5000/faultline/<name>:<tag>`. An existing tag is never rebuilt (unless `FORCE_BUILD=1`). Versions live in `scripts/lib.sh`, and `make shop` fails if the manifests disagree. Schema + seed load through Postgres `docker-entrypoint-initdb.d` from a ConfigMap (no migration tool in MVP). | A tag must mean one behaviour: S1 rollback and `rollout history` are evidence only if `1.7.2` is always the same image. | `scripts/shop.sh`, `infra/k8s/base/shop/`, `app/README.md` | Image refs carry the registry host, so 03 S1's `set image … api=api:1.7.2` is written with the full ref when S1 is built (P2). Schema changes need a DB volume reset. | Proposed |
 
 ---
 
@@ -227,6 +232,20 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 **Assumptions:** A-05 validated (with D-045). A-06 **not yet tested**: needs the k6 workload, moved to P1.
 
 **Observed noise for P1:** on an idle cluster `Watchdog` fires (intended heartbeat) and `NodeClockNotSynchronising` goes pending on 2 nodes (node-exporter inside Docker). It must not page before P1 can exit.
+
+---
+
+### Round 6 — 2026-12-02 — P1a: the shop is deployed
+
+**Input:** "Start P1." P1 split into P1a shop · P1b queue + worker + report-cron · P1c k6 traffic · P1d SLO rules, dashboards, Loki, probes · P1e 24 h green run (exit criterion).
+
+**Built:** `app/api` (FastAPI, SQLAlchemy Core, psycopg 3; routes, JSON logs with `request_id`, RED + pool + payment + `sim_*` metrics, payment retry once, idempotency key, no DB connection held during payment), `app/payments-sim`, `app/db/schema.sql` (5 tables, seed), 11 unit tests (`make test`), `infra/k8s/base/shop/` (Postgres StatefulSet, payments-sim, api, ServiceMonitors, 3 IngressRoutes), `scripts/shop.sh` (`make shop`, also run by `make up`), shop checks in `make status`, `app/README.md`, `app/api/VERSIONS.md`.
+
+**Problems hit and fixed:** (1) the registry "image already exists" check always failed because Windows curl cannot open `/dev/null` (same root cause as R5 item 5): shell redirect instead. (2) `make`/`k3d` were not on PATH in the session's shell (installed by winget); a new terminal picks them up.
+
+**Verified (commands run, results observed):** `make test` 11 passed. `make shop` first run built and pushed both images and deployed; all 5 shop pods Ready, api spread over 3 nodes. Through the edge: `GET /products` 200, cart 201, expired coupon 409, checkout with coupon 201 (discount applied), 40 more checkouts all 201; 41 orders `paid` in Postgres; 5 connections in `pg_stat_activity`. Prometheus: `up` = 1 for 3 api pods and payments-sim, `app_version_info` 3 × `1.7.2`. Second `make shop`: images skipped, 7 s, exit 0. `make status` exit 0.
+
+**Not yet verified:** Traefik router names in real metrics (D-048, P1d); resource budget under traffic (A-02, P1c).
 
 ---
 

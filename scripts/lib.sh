@@ -8,6 +8,12 @@ CLUSTER_NAME="faultline"
 KUBE_CONTEXT="k3d-${CLUSTER_NAME}"
 KPS_VERSION="${KPS_VERSION:-94.3.0}"          # kube-prometheus-stack chart, pinned
 GRAFANA_URL="http://grafana.localhost:8080"
+SHOP_URL="http://shop.localhost:8080"
+REGISTRY_HOST="localhost:5001"                # k3d registry as seen from the host
+
+# Shop image versions (Plane A). A tag is a release and is never rebuilt in place.
+API_VERSION="1.7.2"
+PAYMENTS_SIM_VERSION="1.0.0"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
