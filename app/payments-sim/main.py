@@ -2,7 +2,6 @@
 
 POST /charge -> {"payment_id": ...}. Baseline behaviour is realistic noise:
 ~60 ms typical latency with a long tail, and ~0.2 % 5xx errors (03 §5).
-Nothing here is a fault; scenarios never change this service in MVP.
 """
 from __future__ import annotations
 

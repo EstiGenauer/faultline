@@ -23,10 +23,10 @@ down: ## Delete the cluster
 status: ## Health of the cluster and each plane
 	@bash scripts/status.sh
 
-shop: ## Build (if needed) and deploy only the shop: postgres, payments-sim, api
+shop: ## Build (if needed) and deploy only the shop (Plane A)
 	@bash scripts/shop.sh
 
-test: ## Run the shop API unit tests (creates app/api/.venv on first run)
+test: ## Run the shop api + worker unit tests (creates app/api/.venv on first run)
 	@bash scripts/test.sh
 
 grafana-password: ## Print the Grafana admin password

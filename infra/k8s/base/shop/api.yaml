@@ -63,6 +63,11 @@ spec:
                 secretKeyRef: { name: postgres-auth, key: password }
             - name: DATABASE_URL
               value: postgresql+psycopg://shop:$(DB_PASSWORD)@postgres:5432/shop
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-auth, key: password }
+            - name: AMQP_URL
+              value: amqp://shop:$(RABBITMQ_PASSWORD)@rabbitmq:5672/%2F
           readinessProbe:
             httpGet: { path: /readyz, port: http }
             periodSeconds: 5

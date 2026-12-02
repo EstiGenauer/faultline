@@ -1,0 +1,62 @@
+# Order-confirmation worker (02 §2.1). 2 replicas, prefetch 1.
+# DB connections: 2 per replica (processing + stats gauge) = 4 (03 S2 budget).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels: { app: worker, app.kubernetes.io/part-of: faultline }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels: { app: worker }
+  template:
+    metadata:
+      labels: { app: worker, app.kubernetes.io/part-of: faultline }
+    spec:
+      containers:
+        - name: worker
+          image: faultline-registry:5000/faultline/worker:1.4.0
+          ports:
+            - name: metrics
+              containerPort: 9000
+          env:
+            - name: PREFETCH
+              value: "1"
+            - name: EMAIL_URL
+              value: http://email-sim:8082
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: rabbitmq-auth, key: password }
+            - name: AMQP_URL
+              value: amqp://shop:$(RABBITMQ_PASSWORD)@rabbitmq:5672/%2F
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: postgres-auth, key: password }
+            - name: DATABASE_URL
+              value: postgresql://shop:$(DB_PASSWORD)@postgres:5432/shop
+          readinessProbe:
+            tcpSocket: { port: metrics }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: metrics }
+            periodSeconds: 20
+          resources:
+            requests: { cpu: 30m, memory: 64Mi }
+            limits: { memory: 160Mi }
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: worker
+  labels: { app: worker }
+spec:
+  selector:
+    matchLabels: { app: worker }
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

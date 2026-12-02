@@ -13,7 +13,7 @@ class Settings:
     pool_timeout_s: float
     payment_url: str
     payment_timeout_s: float
-    amqp_url: str  # empty = order.confirm publishing disabled (worker arrives in P1b)
+    amqp_url: str  # empty = order.confirm is only logged, not published
 
 
 def load() -> Settings:

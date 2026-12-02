@@ -42,3 +42,6 @@ class Metrics:
             registry=registry,
         )
         self.orders_paid = Counter("orders_paid", "Orders paid through this pod", registry=registry)
+        self.messages_published = Counter(
+            "order_confirm_published", "order.confirm messages published", ["outcome"], registry=registry
+        )

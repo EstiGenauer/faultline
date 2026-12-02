@@ -1,10 +1,14 @@
 # Plane A, simulated production (ns: shop). Applied by scripts/shop.sh after the
-# Secret postgres-auth and the ConfigMap shop-db-schema exist.
+# Secrets postgres-auth, rabbitmq-auth and the ConfigMaps shop-db-schema, report-sql exist.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: shop
 resources:
   - postgres.yaml
+  - rabbitmq.yaml
   - payments-sim.yaml
+  - email-sim.yaml
   - api.yaml
+  - worker.yaml
+  - report-cron.yaml
   - ingress.yaml
