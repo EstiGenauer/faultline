@@ -77,13 +77,15 @@ kc -n shop create configmap shop-db-schema --from-file=schema.sql=app/db/schema.
   --dry-run=client -o yaml | kc apply -f - >/dev/null
 kc -n shop create configmap report-sql --from-file=finance-report.sql=app/report-cron/finance-report.sql \
   --dry-run=client -o yaml | kc apply -f - >/dev/null
+kc -n shop create configmap postgres-exporter-queries --from-file=queries.yaml=monitoring/postgres-exporter/queries.yaml \
+  --dry-run=client -o yaml | kc apply -f - >/dev/null
 
 # 4. Deploy.
 log "deploying the shop (ns: shop)"
 kc apply -k infra/k8s/base/shop >/dev/null
 kc -n shop rollout status statefulset/postgres --timeout=300s >/dev/null || fail "postgres not ready. Run 'make status'."
 kc -n shop rollout status statefulset/rabbitmq --timeout=600s >/dev/null || fail "rabbitmq not ready. Run 'make status'."
-for d in payments-sim email-sim api worker; do
+for d in payments-sim email-sim api worker postgres-exporter; do
   kc -n shop rollout status "deployment/$d" --timeout=300s >/dev/null || fail "$d not ready. Try: kubectl -n shop logs deploy/$d"
 done
 ok "shop deployed: api ${API_VERSION}, worker ${WORKER_VERSION}, payments-sim ${PAYMENTS_SIM_VERSION}, email-sim ${EMAIL_SIM_VERSION}"

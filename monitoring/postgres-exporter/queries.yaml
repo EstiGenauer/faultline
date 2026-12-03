@@ -1,0 +1,35 @@
+# SLO-3 "order confirmation freshness" is measured in the database, where the truth
+# is (03 §1.4, D-033): independent of the worker, so a stuck or crashed worker cannot
+# hide its own failure. postgres_exporter names each metric <query>_<column>.
+#
+#   faultline_orders_paid_total                       every order that was ever paid
+#   faultline_orders_late_total                       paid orders not confirmed within 120 s
+#   faultline_orders_oldest_unconfirmed_age_seconds   how long the oldest waiting customer has waited
+#   faultline_orders_unconfirmed                      paid orders waiting right now (Impact Board)
+#
+# Both *_total columns only grow: orders are never deleted during a drill, and an order
+# that became late stays late. increase() handles the reset after a database wipe.
+faultline_orders:
+  query: |
+    SELECT
+      count(*) FILTER (WHERE paid_at IS NOT NULL) AS paid_total,
+      count(*) FILTER (WHERE paid_at IS NOT NULL AND (
+            (confirmed_at IS NOT NULL AND confirmed_at - paid_at > interval '120 seconds')
+         OR (confirmed_at IS NULL     AND now()        - paid_at > interval '120 seconds'))) AS late_total,
+      coalesce(extract(epoch FROM now() - min(paid_at)
+               FILTER (WHERE paid_at IS NOT NULL AND confirmed_at IS NULL)), 0) AS oldest_unconfirmed_age_seconds,
+      count(*) FILTER (WHERE paid_at IS NOT NULL AND confirmed_at IS NULL) AS unconfirmed
+    FROM orders
+  metrics:
+    - paid_total:
+        usage: COUNTER
+        description: Orders that were paid (DB-sourced, SLO-3 denominator)
+    - late_total:
+        usage: COUNTER
+        description: Paid orders not confirmed within 120 s (SLO-3 numerator)
+    - oldest_unconfirmed_age_seconds:
+        usage: GAUGE
+        description: Age of the oldest paid but unconfirmed order (0 if none)
+    - unconfirmed:
+        usage: GAUGE
+        description: Paid orders still waiting for confirmation

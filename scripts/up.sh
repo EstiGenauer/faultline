@@ -68,6 +68,12 @@ done
 # 6. The shop (Plane A)
 bash scripts/shop.sh
 
+# 7. Simulated customers (hidden part of Plane A)
+bash scripts/traffic.sh
+
+# 8. SLIs, probes, alert rules, dashboards (Plane B as code)
+bash scripts/monitoring.sh
+
 echo
 echo "  Shop:     ${SHOP_URL}/products"
 echo "  Grafana:  ${GRAFANA_URL}  (user admin, password: make grafana-password)"

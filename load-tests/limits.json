@@ -1,0 +1,6 @@
+{
+  "_comment": "Hard caps for every k6 profile (02 §3.3, 04 §2). lib/config.js refuses to start a profile that exceeds them. The NetworkPolicy in ns traffic is the second, independent guard.",
+  "maxVUs": 120,
+  "maxRPS": 60,
+  "maxDurationMinutes": 1440
+}

@@ -16,14 +16,14 @@ It is not a quiz and not a tutorial. It is a drill.
 |---|---|---|
 | Design | Vision, architecture, scenarios, repo blueprint, decision log | ✅ Done (4 review rounds, 43 logged decisions) |
 | P0 Foundations | `make up` creates a local k3d cluster with Grafana reachable | ✅ Done (2026-12-01) |
-| **P1 Steady state** | Shop + simulated traffic + dashboards + SLO alerts, 24 h green | 🔨 In progress: P1a shop and P1b order confirmation deployed (2026-12-02). Next: P1c traffic, P1d SLOs + dashboards, P1e 24 h run |
+| **P1 Steady state** | Shop + simulated traffic + dashboards + SLO alerts, 24 h green | 🔨 In progress (2026-12-02): P1a shop, P1b order confirmation, P1c simulated customers and P1d SLO alerts + dashboards are deployed and checked against live traffic. Next: P1e, the 24 h green run (exit criterion) |
 | P2 First drill | Drill engine + scenario S1 end-to-end + generated post-mortem | Planned |
 | P3 Depth | Scenarios S2 and S3 | Planned |
 | P3b AI Diagnostics | K8sGPT findings shown as a *possible cause*, never acting on the cluster | Planned |
 | P4 Reliability | Golden-path and anti-path bots in CI, 10/10 per scenario | Planned |
 | P5 Real users | External testers, feedback, iteration | Planned |
 
-**Today:** one command builds a 3-node Kubernetes cluster with Prometheus, Alertmanager and Grafana, an API audit log, local image caches, and the shop itself: the api (3 replicas), PostgreSQL, a simulated payment provider, and order confirmation through RabbitMQ (2 workers + a simulated email provider), plus a 15-minute "finance report" job as background noise. The shop answers at http://shop.localhost:8080, the RabbitMQ UI at http://rabbitmq.localhost:8080, and Prometheus scrapes every component. Simulated traffic, SLO alerts, dashboards and the drills are not built yet. This table is updated as each phase lands.
+**Today:** one command builds a 3-node Kubernetes cluster with Prometheus, Alertmanager and Grafana, an API audit log, local image caches, and the shop itself: the api (3 replicas), PostgreSQL, a simulated payment provider, and order confirmation through RabbitMQ (2 workers + a simulated email provider), plus a 15-minute "finance report" job as background noise. The shop answers at http://shop.localhost:8080, the RabbitMQ UI at http://rabbitmq.localhost:8080, and Prometheus scrapes every component. Simulated customers (k6) use the shop around the clock on a compressed day/night curve, fenced off by a NetworkPolicy so they can reach only the shop. Four SLOs are measured at the edge and in the database, with burn-rate page rules covered by 17 promtool tests, synthetic journey probes, alert routing by domain (shop vs. Faultline itself), generic [runbooks](docs/runbooks/README.md) and three Grafana dashboards. Not built yet: logs in Grafana (Loki), the drill engine and the scenarios. This table is updated as each phase lands.
 
 ---
 
@@ -75,10 +75,13 @@ Start with the [documentation index](docs/README.md).
 
 ```bash
 make up                 # create the cluster and deploy everything built so far
-make status             # health check: nodes, namespaces, pods, Grafana, shop, audit log, image caches
+make status             # health check: nodes, namespaces, pods, Grafana, shop, traffic, report job, audit log, image caches
+make green-check        # steady-state check: no page and SLIs within objective over the last 24 h (WINDOW=2h for less)
 make shop               # (re)deploy only the shop; then open http://shop.localhost:8080/products
-make test               # shop api + worker unit tests (needs Python 3.12+, no cluster)
-make grafana-password   # then open http://grafana.localhost:8080 (user: admin)
+make traffic            # (re)deploy the simulated customers and check their network fence
+make monitoring         # (re)load SLO rules, probes and dashboards
+make test               # api, worker, k6 and alert-rule tests (Python 3.12+; k6 and Docker optional; no cluster)
+make grafana-password   # then open http://grafana.localhost:8080 (user: admin) → Dashboards → Faultline / …
 make down               # delete the cluster (image caches are kept)
 ```
 
@@ -93,6 +96,7 @@ Run `make help` for all targets. Infrastructure details and known failure modes:
 
 - Docker (Docker Desktop on Windows/macOS) with at least 8 GB RAM
 - Python 3.12+ (only for `make test`)
+- [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) v2.4 (optional, only for the load-tests part of `make test`; the cluster uses the `grafana/k6:2.4.0` image)
 - [k3d](https://k3d.io) v5.9+, kubectl, [Helm](https://helm.sh) v3.8+, GNU make
 - **Windows:** [Git for Windows](https://git-scm.com/download/win) (the Makefile runs its Git Bash)
 - Linux, macOS, or Windows 11 with Docker Desktop (WSL2). Only Windows 11 has been run so far.

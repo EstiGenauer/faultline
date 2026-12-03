@@ -1,0 +1,8 @@
+# Plane A, hidden part: simulated customers (ns: traffic, D-019).
+# Applied by scripts/traffic.sh after the ConfigMap k6-scripts exists.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: traffic
+resources:
+  - networkpolicy.yaml
+  - k6.yaml

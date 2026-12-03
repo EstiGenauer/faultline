@@ -1,11 +1,13 @@
 # 03 — Scenario-as-Code, On-Call Flow & MVP Scenarios
 
-> **Status:** Review · **Version:** v0.4 · **Round:** 4 · **Date:** 2026-11-25
+> **Status:** Review · **Version:** v0.5 · **Round:** 9 · **Date:** 2026-12-02
 > **Related:** [01-vision](01-vision-and-prod-feel.md) · [02-architecture](02-architecture.md) · [05-iteration-log](05-iteration-log.md)
 > **Decisions referenced:** D-005, D-006, D-007, D-008, D-011, D-013, D-015, D-022, D-023, D-025 … D-032 (Locked), D-033, D-034, D-035, D-038 (Locked), D-040, D-041, D-043
 > **Round 2 changes:** §2 pre-flight now includes alerting-pipeline validation · §2.3 Recovery standard (3 mandatory proofs) · §3 schema enforces the 6-Question Standard + `answer_terms` · §4 all scenarios rewritten to the 6-Question Standard · §6 hints rule rewritten (strategy only; no in-drill walkthrough) · §8 new signal `mitigation-reverted`
 > **Round 3 changes (Architecture Review):** §1 SLIs measured at the edge / DB · §1.2 page table · **§1.4 exact SLI math and page-rule expressions** (A2, A3) · §2.1 escalation from `PAGED` and `ACKED` (D-038) · §2.2 pre-flight timer origin (S2b) · §3 YAML timing and pool budget · S1 payments-only (S1) · S2 connection budget + timing (S2a, S2b) · S3 page semantics, precise R2 / R3, DLQ metadata, rewritten hint L1 (A2, S3, H1) · §6.4 escalation rules · §8 `mitigation-reverted` rule (C4) · §9 new reliability checks
 > **Round 4 changes (AI Diagnostics):** **§4.4 diagnostics expectations per scenario + calibration suite A/B/C** (D-040, D-043) · **§6.5 AI Diagnostics is not a hint** (D-041) · §9 four diagnostics checks · §11 Q-13, Q-15
+
+> **Round 9 changes (P1d):** §1.4 router selectors are regexes (D-048 verified); live rules and tests in `monitoring/` (D-057, D-058); §5 report runs ~45 s (D-061)
 
 > ⚠️ **SPOILER WARNING.** This document is **maintainer-facing**. It contains the root causes and solutions. Learners should read only the learner briefs in `docs/scenarios/` (see 04).
 
@@ -80,7 +82,8 @@ Real burn-rate alerts use 1 h / 6 h windows. A drill lasts ≤ 60 min, so Faultl
 The 800 ms edge is an **exact histogram bucket** (`le="0.8"`, custom Traefik buckets, 02 §2.1). Faultline counts bucket events and never uses `histogram_quantile` for SLIs, because quantiles are estimates.
 
 ```yaml
-# recording rules (W ∈ {5m, 30m}); R = router="shop-checkout@kubernetescrd"
+# recording rules (W ∈ {5m, 30m}); R = router=~"shop-shop-checkout-.*@kubernetescrd" (D-048: Traefik adds <namespace>- and -<hash>)
+# Live rules: monitoring/prometheus/rules/recording-sli.yaml (valid counts there have no "or vector(0)", D-058)
 - record: sli:checkout_latency_valid:increaseW
   expr: sum(increase(traefik_router_request_duration_seconds_count{R, code=~"[23]..|499"}[W]))
 - record: sli:checkout_latency_good:increaseW
@@ -106,7 +109,7 @@ The 800 ms edge is an **exact histogram bucket** (`le="0.8"`, custom Traefik buc
 #### SLO-1 and SLO-4 expressions
 
 ```yaml
-# R = router="shop-checkout@kubernetescrd"  (IngressRoute match: Method(`POST`) && Path(`/checkout`))
+# R = router=~"shop-shop-checkout-.*@kubernetescrd"  (IngressRoute match: Method(`POST`) && Path(`/checkout`))
 - record: sli:checkout_avail_bad:ratioW
   expr: |
     sum(increase(traefik_router_requests_total{R, code=~"5..|429"}[W]))
@@ -120,7 +123,7 @@ The 800 ms edge is an **exact histogram bucket** (`le="0.8"`, custom Traefik buc
   for: 2m
   labels: { severity: page, domain: shop, slo: SLO-1 }
 
-# B = router="shop-browse@kubernetescrd"  (IngressRoute match: Method(`GET`) && PathPrefix(`/products`))
+# B = router=~"shop-shop-browse-.*@kubernetescrd"  (IngressRoute match: Method(`GET`) && PathPrefix(`/products`))
 # Probe traffic (header X-Faultline-Probe) is matched first by the higher-priority router shop-probe, so it never reaches B.
 - record: sli:browse_avail_bad:ratioW
   expr: |
@@ -546,7 +549,7 @@ Noise makes prod feel real and trains signal-vs-noise judgment. **Noise must nev
 |---|---|---|
 | Baseline errors | payments-sim returns ~0.2 % 5xx; the api retries once | none |
 | 4xx background | customers mistype codes, 404 on old product IDs | none |
-| `report-cron` | heavy query every 15 min → `PostgresSlowQueries` | warning |
+| `report-cron` | heavy query every 15 min (~45 s of one core, D-061) → `PostgresSlowQueries` | warning |
 | Daily curve | compressed day/night traffic (period = 60 min). The night dip is covered by the traffic guard. If it falls below the guard, `SLILowTraffic` (info) and the synthetic probe take over (02 §4.3.1). | none (info at most) |
 | `CertificateExpiresSoon` | always firing at warning ("expires in 21 days") | warning |
 | Log chatter | deprecation warnings, slow-request info logs | none |

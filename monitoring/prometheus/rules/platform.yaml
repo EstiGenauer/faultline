@@ -1,0 +1,65 @@
+# Faultline's own health: domain=platform (02 §4.3.1, §4.4, D-027, D-033).
+# These never page the learner. During a drill they PAUSE it ("monitoring degraded,
+# not part of the scenario"). Rule: data absent = Faultline is blind (platform);
+# data present but thin = customers are quiet (shop, SLILowTraffic + probe).
+groups:
+  - name: platform-sli-health
+    interval: 15s
+    rules:
+      # The edge SLIs need Traefik's router metrics. A crashed api does NOT land here:
+      # the edge still counts the 502/503 that customers get (pages fire instead).
+      - alert: SLIMissing
+        expr: |
+          absent_over_time(traefik_router_requests_total{router=~"shop-shop-checkout-.*@kubernetescrd"}[3m])
+          or on() (max(up{job="kube-system/traefik"}) == 0)
+        for: 3m
+        labels: { severity: critical, domain: platform, sli: checkout }
+        annotations:
+          summary: Checkout SLI data is missing (Faultline cannot see checkout)
+          description: No Traefik router metrics for checkout for 3 minutes, or Traefik is not scraped. The drill pauses; this is not part of any scenario.
+      - alert: SLIMissing
+        expr: |
+          absent_over_time(traefik_router_requests_total{router=~"shop-shop-browse-.*@kubernetescrd"}[3m])
+          or on() (max(up{job="kube-system/traefik"}) == 0)
+        for: 3m
+        labels: { severity: critical, domain: platform, sli: browse }
+        annotations:
+          summary: Browse SLI data is missing (Faultline cannot see product pages)
+          description: No Traefik router metrics for browse for 3 minutes, or Traefik is not scraped. The drill pauses; this is not part of any scenario.
+      # SLO-3 comes from postgres_exporter. If the database itself is down, the series
+      # disappear for a real shop reason: PostgresDown (shop) covers that instead.
+      - alert: SLIMissing
+        expr: |
+          absent_over_time(faultline_orders_paid_total[3m])
+          unless on() (max(pg_up) == 0)
+        for: 3m
+        labels: { severity: critical, domain: platform, sli: order-confirmation }
+        annotations:
+          summary: Order-confirmation SLI data is missing
+          description: The orders query in postgres_exporter returned nothing for 3 minutes while the database is not known to be down. The drill pauses; this is not part of any scenario.
+
+      - alert: SLISourceScrapeFailing
+        expr: max by (job) (up{job=~"postgres-exporter|kube-system/traefik|probe/observability/.*"}) == 0
+        for: 3m
+        labels: { severity: critical, domain: platform }
+        annotations:
+          summary: 'Prometheus cannot scrape {{ $labels.job }}'
+          description: An SLI source is not being scraped. The exporter process (not the shop) is the problem.
+
+  - name: platform-traffic
+    interval: 15s
+    rules:
+      # The simulated customers are broken, not the shop (02 §4.3.1).
+      - alert: TrafficGeneratorDegraded
+        expr: |
+          (
+            sum(rate(k6_iterations_total[5m]))
+            # max(): both scenarios report the same expected total, tagged by scenario
+            < 0.5 * max(avg_over_time(k6_faultline_expected_sessions_per_second[5m]))
+          )
+          or on() absent_over_time(k6_iterations_total[5m])
+        for: 2m
+        labels: { severity: critical, domain: platform }
+        annotations:
+          summary: Simulated customers are not sending traffic
+          description: k6 started fewer than half the sessions its profile expects (or sends no metrics). Low traffic now is a Faultline problem, not a shop problem.

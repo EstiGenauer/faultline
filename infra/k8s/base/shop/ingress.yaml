@@ -2,7 +2,23 @@
 # One Traefik router per customer journey, because page SLIs are measured per router
 # at the edge (03 §1.4, D-033). One IngressRoute per journey keeps the router names
 # readable: Traefik names them shop-<name>-<hash>@kubernetescrd.
-# The probe router (shop-probe) and custom latency buckets arrive with the SLO rules (P1d).
+# Synthetic probes (blackbox-exporter, header X-Faultline-Probe: 1) match shop-probe
+# first (highest priority), so they never count in a customer journey's SLI (02 §2.2).
+# Latency buckets and router metrics: infra/k8s/base/edge/traefik.yaml.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: shop-probe
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Host(`shop.localhost`) && Header(`X-Faultline-Probe`, `1`)
+      priority: 100
+      services:
+        - name: api
+          port: 80
+---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:

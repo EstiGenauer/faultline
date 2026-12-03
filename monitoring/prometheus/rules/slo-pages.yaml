@@ -1,0 +1,103 @@
+# Page alerts: sustained, customer-facing symptoms only (D-025, 02 §4.3, 03 §1.2/§1.4).
+# Annotations carry no live numbers (promtool tests compare them exactly);
+# the Impact Board and the dashboards show the numbers.
+# Every page rule here:
+#   - reads only SLI series (edge or database), never a cause metric
+#   - needs a short AND a long window over threshold (drill-compressed 5m + 30m, D-022)
+#   - holds for 2 minutes before it fires
+#   - has a traffic guard, so a quiet night cannot page on 1 failure out of 2
+#
+# Production equivalent (teaching note, 03 §1.1): real fast-burn pages use 1h + 5m
+# windows at 14.4x, and slow-burn tickets 6h + 30m at 6x. Faultline compresses them
+# so a drill fits in an hour.
+groups:
+  - name: slo-pages
+    interval: 15s
+    rules:
+      - alert: CheckoutAvailabilityBurnFast
+        expr: |2
+              sli:checkout_avail_bad:ratio5m  > (14.4 * 0.005)
+          and sli:checkout_avail_bad:ratio30m > (14.4 * 0.005)
+          and sli:checkout_avail_valid:increase5m  >= 150
+          and sli:checkout_avail_valid:increase30m >= 900
+        for: 2m
+        labels: { severity: page, domain: shop, slo: SLO-1, journey: checkout }
+        annotations:
+          summary: Checkout is failing for customers
+          description: More than 7.2 % of checkouts failed over both the last 5 and 30 minutes (objective 99.5 % succeed). Customers cannot pay.
+          runbook_url: docs/runbooks/checkout-availability.md
+
+      - alert: CheckoutLatencyBurnFast
+        expr: |2
+              sli:checkout_latency_bad:ratio5m  > (4 * 0.05)
+          and sli:checkout_latency_bad:ratio30m > (4 * 0.05)
+          and sli:checkout_latency_valid:increase5m  >= 150
+          and sli:checkout_latency_valid:increase30m >= 900
+        for: 2m
+        labels: { severity: page, domain: shop, slo: SLO-2, journey: checkout }
+        annotations:
+          summary: Checkout is slow for customers
+          description: More than 20 % of checkouts took longer than 800 ms or were abandoned, over both the last 5 and 30 minutes (objective 95 % under 800 ms).
+          runbook_url: docs/runbooks/checkout-latency.md
+
+      - alert: BrowseAvailabilityBurnFast
+        expr: |2
+              sli:browse_avail_bad:ratio5m  > (14.4 * 0.001)
+          and sli:browse_avail_bad:ratio30m > (14.4 * 0.001)
+          and sli:browse_avail_valid:increase5m  >= 600
+          and sli:browse_avail_valid:increase30m >= 3600
+        for: 2m
+        labels: { severity: page, domain: shop, slo: SLO-4, journey: browse }
+        annotations:
+          summary: Product pages are failing for customers
+          description: More than 1.44 % of product page requests failed over both the last 5 and 30 minutes (objective 99.9 % succeed).
+          runbook_url: docs/runbooks/browse-availability.md
+
+      # SLO-3. Burn-rate branch, plus a low-traffic branch on age alone (03 §1.4).
+      - alert: OrderConfirmationDelayed
+        expr: |
+          (
+                sli:order_late:ratio5m  > (14.4 * 0.01)
+            and sli:order_late:ratio30m > (14.4 * 0.01)
+            and sli:order_paid:increase5m  >= 20
+            and sli:order_paid:increase30m >= 120
+            and sli:order_oldest_unconfirmed_age:seconds > 300
+          )
+          or
+          (
+                sli:order_paid:increase5m < 20
+            and sli:order_oldest_unconfirmed_age:seconds > 300
+          )
+        for: 2m
+        labels: { severity: page, domain: shop, slo: SLO-3, journey: order-confirmation }
+        annotations:
+          summary: Paid orders are not being confirmed
+          description: Customers paid but their orders are not confirmed in time (objective 99 % within 2 minutes), and the oldest has waited more than 5 minutes.
+          runbook_url: docs/runbooks/order-confirmation.md
+
+      # Traffic too thin for a valid burn rate: the synthetic probe decides (02 §4.3.1).
+      # Probes go through the separate shop-probe router, so they never dilute the SLIs.
+      - alert: ShopJourneyUnreachable
+        expr: |
+          (
+            (sli:checkout_avail_valid:increase5m < 150 or sli:checkout_avail_valid:increase30m < 900)
+            and on() (avg_over_time(probe_success{journey="checkout"}[3m]) < 0.5)
+          )
+        for: 2m
+        labels: { severity: page, domain: shop, journey: checkout }
+        annotations:
+          summary: Customers cannot reach checkout
+          description: Too few customers right now for error-rate statistics, and the synthetic checkout probe has been failing for 3 minutes.
+          runbook_url: docs/runbooks/journey-unreachable.md
+      - alert: ShopJourneyUnreachable
+        expr: |
+          (
+            (sli:browse_avail_valid:increase5m < 600 or sli:browse_avail_valid:increase30m < 3600)
+            and on() (avg_over_time(probe_success{journey="browse"}[3m]) < 0.5)
+          )
+        for: 2m
+        labels: { severity: page, domain: shop, journey: browse }
+        annotations:
+          summary: Customers cannot reach the product pages
+          description: Too few customers right now for error-rate statistics, and the synthetic browse probe has been failing for 3 minutes.
+          runbook_url: docs/runbooks/journey-unreachable.md
