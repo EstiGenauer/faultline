@@ -1,0 +1,80 @@
+# blackbox-exporter + one Probe per customer journey (02 §2.2).
+# Modules: monitoring/blackbox/blackbox.yaml (ConfigMap blackbox-config, built by
+# scripts/monitoring.sh). Results: probe_success{journey="browse|checkout"} every 15 s.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blackbox-exporter
+  labels: { app: blackbox-exporter, app.kubernetes.io/part-of: faultline }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: { app: blackbox-exporter }
+  template:
+    metadata:
+      labels: { app: blackbox-exporter, app.kubernetes.io/part-of: faultline }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: blackbox-exporter
+          image: quay.io/prometheus/blackbox-exporter:v0.29.1
+          args: [--config.file=/etc/blackbox/blackbox.yaml]
+          ports:
+            - { name: http, containerPort: 9115 }
+          readinessProbe:
+            httpGet: { path: /-/healthy, port: http }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: config, mountPath: /etc/blackbox, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: blackbox-config }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: blackbox-exporter
+  labels: { app: blackbox-exporter }
+spec:
+  selector: { app: blackbox-exporter }
+  ports:
+    - { name: http, port: 9115, targetPort: http }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: shop-browse
+spec:
+  interval: 15s
+  scrapeTimeout: 10s
+  module: shop_browse
+  prober:
+    url: blackbox-exporter.observability.svc:9115
+  targets:
+    staticConfig:
+      static: ["http://traefik.kube-system.svc.cluster.local/products?limit=1"]
+      labels: { journey: browse }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: shop-checkout
+spec:
+  interval: 15s
+  scrapeTimeout: 10s
+  module: shop_checkout
+  prober:
+    url: blackbox-exporter.observability.svc:9115
+  targets:
+    staticConfig:
+      static: ["http://traefik.kube-system.svc.cluster.local/checkout"]
+      labels: { journey: checkout }

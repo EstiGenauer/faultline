@@ -1,0 +1,35 @@
+# The shop's edge: k3s' built-in Traefik, tuned for SLI measurement (02 §2.1, D-033).
+# k3s merges this HelmChartConfig into its own Traefik chart and redeploys Traefik
+# (a few seconds without ingress).
+#   - per-router metrics: the page SLIs for checkout and browse are counted per router
+#   - custom latency buckets: 0.8 s is an exact bucket edge, so SLO-2 counts
+#     "faster than 800 ms" exactly instead of estimating a quantile (03 §1.4)
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    metrics:
+      prometheus:
+        addRoutersLabels: true
+        addServicesLabels: true
+        addEntryPointsLabels: true
+        buckets: "0.1,0.25,0.5,0.8,1.2,2.5,5,10"
+---
+# Prometheus scrapes Traefik's metrics port (container port "metrics", 9100).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: traefik
+  namespace: kube-system
+  labels: { app.kubernetes.io/part-of: faultline }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: traefik }
+  namespaceSelector:
+    matchNames: [kube-system]
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 15s

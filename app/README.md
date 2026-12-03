@@ -17,7 +17,7 @@ The Faultline Demo Shop: a small, fictional online shop that runs in namespace `
 | `report-cron/finance-report.sql` | **report-cron** | Heavy "finance report" query, every 15 min. Background noise only (slow-query log) |
 | (RabbitMQ image) | **rabbitmq** | `rabbitmq:4.1.4-management-alpine`, quorum queue `order.confirm`. Manifest in `infra/k8s/base/shop/rabbitmq.yaml` |
 
-Planned, not built yet: `postgres_exporter` custom queries for SLO-3 (P1d), simulated customers (k6, P1c), scenario image versions (P2/P3).
+Planned, not built yet: scenario image versions (P2/P3). The SLO-3 query on the orders table runs in postgres_exporter (`monitoring/postgres-exporter/queries.yaml`); simulated customers live in `load-tests/`.
 
 ## Interfaces
 

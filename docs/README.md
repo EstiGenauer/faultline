@@ -1,6 +1,6 @@
 # Faultline Documentation Index
 
-> **Status:** Living · **Version:** v0.1 · **Round:** 4 · **Date:** 2026-11-30
+> **Status:** Living · **Version:** v0.2 · **Round:** 9 · **Date:** 2026-12-02
 > **Related:** [01](01-vision-and-prod-feel.md) · [02](02-architecture.md) · [03](03-scenarios-and-oncall-flow.md) · [04](04-repo-and-docs-structure.md) · [05](05-iteration-log.md)
 > **Decisions referenced:** D-037, D-039
 
@@ -12,8 +12,9 @@
 | [04-repo-and-docs-structure.md](04-repo-and-docs-structure.md) | Builders / contributors | Where everything lives and who owns it |
 | [05-iteration-log.md](05-iteration-log.md) | Everyone | Every decision, what changed, why, open questions |
 | [guides/ai-diagnostics.md](guides/ai-diagnostics.md) | Learners + operators | What AI Diagnostics is and how to judge its findings |
+| [runbooks/](runbooks/README.md) | Learners (on call) | How to investigate each page. Generic, never a scenario answer |
 
-Folders still to be created as phases land: `adr/`, `scenarios/`, `runbooks/`, `postmortems/examples/`, `diagrams/`, more `guides/` (see [04 §1](04-repo-and-docs-structure.md)).
+Folders still to be created as phases land: `adr/`, `scenarios/`, `postmortems/examples/`, `diagrams/`, more `guides/` (see [04 §1](04-repo-and-docs-structure.md)).
 
 **Reading paths**
 - *Interviewer / reviewer:* [root README](../README.md) → 01 → 02 → 05

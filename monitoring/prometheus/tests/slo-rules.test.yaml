@@ -1,0 +1,433 @@
+# promtool unit tests for the page, info and platform rules (02 §4.3, D-025, D-033).
+#   make test   (runs: promtool test rules monitoring/prometheus/tests/*.test.yaml)
+#
+# The six mandatory cases of 02 §4.3, plus one sustained-breach case per page rule:
+#   1. a sustained breach fires within the expected time      -> tests A, F, G, H
+#   2. a single 30 s spike does not fire                      -> test B
+#   3. a low-traffic dip does not page; SLILowTraffic fires   -> test C
+#   4. a missing SLI fires SLIMissing (platform), no shop page -> test D
+#   5. low traffic + failing probe fires ShopJourneyUnreachable -> test E
+#   6. all api pods down (edge 503) pages availability, not SLIMissing -> test A2
+#
+# Traffic shapes (one sample every 15 s, "a+bxn" = start a, add b per step, n steps):
+#   normal checkout   24 requests per 15 s step (~1.6/s, the baseline's noon rate)
+#   night trickle      1 request  per 15 s step (20 per 5 min, below the 150 guard)
+# Expected annotations are written once (YAML anchor at first use, *alias after).
+# Router names carry a hash in real life (D-048); the rules match them by regex.
+
+rule_files:
+  - ../rules/recording-sli.yaml
+  - ../rules/slo-pages.yaml
+  - ../rules/platform.yaml
+  - ../rules/warnings-shop.yaml
+
+evaluation_interval: 15s
+
+tests:
+  # ---------------------------------------------------------------------------
+  # A. SLO-1: 40 min healthy, then 25 % of checkouts fail (5xx). The 5 m window
+  # crosses 7.2 % after ~1.5 min, the 30 m window after ~8.7 min, then for: 2m.
+  # Expected: nothing at 48 m (short window alone is not enough), page by 52 m.
+  - name: "A: sustained checkout failures page (multi-window AND)"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="201"}'
+        values: '0+24x160 3840+18x80'
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="502"}'
+        values: '0x160 0+6x80'
+      - series: 'up{job="kube-system/traefik"}'
+        values: '1x240'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts: []
+      - eval_time: 48m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts: []
+      - eval_time: 52m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts:
+          - exp_labels: { severity: page, domain: shop, slo: SLO-1, journey: checkout }
+            exp_annotations: &checkout_availability
+              summary: Checkout is failing for customers
+              description: More than 7.2 % of checkouts failed over both the last 5 and 30 minutes (objective 99.5 % succeed). Customers cannot pay.
+              runbook_url: docs/runbooks/checkout-availability.md
+
+  # A2. Mandatory case 6: every api pod is down, the edge answers 503 to every
+  # checkout. The edge still counts them, so this is an availability page, and the
+  # SLI is not "missing".
+  - name: "A2: all api pods down (edge 503) pages availability, not SLIMissing"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="201"}'
+        values: '0+24x160 3840x80'
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="503"}'
+        values: '0x160 0+24x80'
+      - series: 'up{job="kube-system/traefik"}'
+        values: '1x240'
+      # Healthy background: the other SLI sources are present.
+      - series: 'traefik_router_requests_total{router="shop-shop-browse-3247@kubernetescrd", code="200"}'
+        values: '0+100x240'
+      - series: 'faultline_orders_paid_total'
+        values: '0+6x240'
+      - series: 'pg_up'
+        values: '1x240'
+    alert_rule_test:
+      - eval_time: 47m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts:
+          - exp_labels: { severity: page, domain: shop, slo: SLO-1, journey: checkout }
+            exp_annotations: *checkout_availability
+      - eval_time: 47m
+        alertname: SLIMissing
+        exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # B. Mandatory case 2: 30 s of 100 % errors, then healthy again. The short window
+  # spikes to 10 %, the long window never passes 1.7 %: no page, ever.
+  - name: "B: a single 30 s spike does not page"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="201"}'
+        values: '0+24x160 3840x2 3840+24x78'
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="500"}'
+        values: '0x160 0+24x2 48x78'
+      - series: 'up{job="kube-system/traefik"}'
+        values: '1x240'
+    alert_rule_test:
+      - eval_time: 42m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # C. Mandatory case 3: the night dip. 1 checkout per 15 s, half of them failing.
+  # 50 % "errors" out of 20 requests is not a valid statistic: no page. The probe
+  # is healthy, so it is not unreachable either. SLILowTraffic (info) says why.
+  - name: "C: low traffic does not page; SLILowTraffic fires"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="201"}'
+        values: '0+1x160'
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="502"}'
+        values: '0+1x160'
+      - series: 'probe_success{journey="checkout"}'
+        values: '1x160'
+      - series: 'up{job="kube-system/traefik"}'
+        values: '1x160'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ShopJourneyUnreachable
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: SLILowTraffic
+        exp_alerts:
+          - exp_labels: { severity: info, domain: shop, journey: checkout }
+            exp_annotations: &lowtraffic_checkout
+              summary: Too few checkouts for error-rate statistics
+              description: Fewer than 150 checkouts in 5 min (or 900 in 30 min). Checkout burn-rate pages are suspended; the synthetic probe watches reachability.
+
+  # ---------------------------------------------------------------------------
+  # D. Mandatory case 4: Traefik is scraped, browse metrics exist, but there is no
+  # checkout router data at all. Faultline is blind on checkout: SLIMissing with
+  # domain=platform, and no shop alert of any kind for checkout.
+  - name: "D: missing checkout SLI fires SLIMissing (platform) and nothing in the shop domain"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_requests_total{router="shop-shop-browse-3247@kubernetescrd", code="200"}'
+        values: '0+100x80'
+      - series: 'up{job="kube-system/traefik"}'
+        values: '1x80'
+      - series: 'probe_success{journey="checkout"}'
+        values: '0x80'
+      # Healthy background: the order SLI source is present.
+      - series: 'faultline_orders_paid_total'
+        values: '0+6x80'
+      - series: 'pg_up'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SLIMissing
+        exp_alerts:
+          - exp_labels: { severity: critical, domain: platform, sli: checkout }
+            exp_annotations: &missing_checkout
+              summary: Checkout SLI data is missing (Faultline cannot see checkout)
+              description: No Traefik router metrics for checkout for 3 minutes, or Traefik is not scraped. The drill pauses; this is not part of any scenario.
+      - eval_time: 10m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: SLILowTraffic
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ShopJourneyUnreachable
+        exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # E. Mandatory case 5: the night trickle, and the synthetic checkout probe fails.
+  # Not enough traffic for a burn rate, but customers truly cannot pay: page.
+  - name: "E: low traffic + failing probe fires ShopJourneyUnreachable"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="201"}'
+        values: '0+1x80'
+      - series: 'probe_success{journey="checkout"}'
+        values: '1x8 0x72'
+      - series: 'up{job="kube-system/traefik"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ShopJourneyUnreachable
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: ShopJourneyUnreachable
+        exp_alerts:
+          - exp_labels: { severity: page, domain: shop, journey: checkout }
+            exp_annotations: &unreachable_checkout
+              summary: Customers cannot reach checkout
+              description: Too few customers right now for error-rate statistics, and the synthetic checkout probe has been failing for 3 minutes.
+              runbook_url: docs/runbooks/journey-unreachable.md
+      - eval_time: 12m
+        alertname: CheckoutAvailabilityBurnFast
+        exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # F. SLO-2: after 40 min, half of the checkouts are abandoned (499, the customer
+  # gave up after 3 s). Abandoned requests count as slow. A 5xx stream on the side
+  # must not change the latency SLI (5xx belongs to SLO-1).
+  - name: "F: sustained slow / abandoned checkouts page latency"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_request_duration_seconds_count{router="shop-shop-checkout-87d0@kubernetescrd", code="201"}'
+        values: '0+24x160 3840+12x100'
+      - series: 'traefik_router_request_duration_seconds_bucket{router="shop-shop-checkout-87d0@kubernetescrd", code="201", le="0.8"}'
+        values: '0+24x160 3840+12x100'
+      - series: 'traefik_router_request_duration_seconds_count{router="shop-shop-checkout-87d0@kubernetescrd", code="499"}'
+        values: '0x160 0+12x100'
+      - series: 'traefik_router_request_duration_seconds_count{router="shop-shop-checkout-87d0@kubernetescrd", code="502"}'
+        values: '0+2x260'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: CheckoutLatencyBurnFast
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CheckoutLatencyBurnFast
+        exp_alerts:
+          - exp_labels: { severity: page, domain: shop, slo: SLO-2, journey: checkout }
+            exp_annotations: &checkout_latency
+              summary: Checkout is slow for customers
+              description: More than 20 % of checkouts took longer than 800 ms or were abandoned, over both the last 5 and 30 minutes (objective 95 % under 800 ms).
+              runbook_url: docs/runbooks/checkout-latency.md
+
+  # F2. Healthy latency (all under 0.8 s) with a 5xx stream: no latency page.
+  - name: "F2: 5xx never counts against latency"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_request_duration_seconds_count{router="shop-shop-checkout-87d0@kubernetescrd", code="201"}'
+        values: '0+24x200'
+      - series: 'traefik_router_request_duration_seconds_bucket{router="shop-shop-checkout-87d0@kubernetescrd", code="201", le="0.8"}'
+        values: '0+24x200'
+      - series: 'traefik_router_request_duration_seconds_count{router="shop-shop-checkout-87d0@kubernetescrd", code="503"}'
+        values: '0+24x200'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: CheckoutLatencyBurnFast
+        exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # G. SLO-4: 100 product requests per 15 s, then 5 % fail. Guard 600 / 3600 is met.
+  - name: "G: sustained browse failures page"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_requests_total{router="shop-shop-browse-3247@kubernetescrd", code="200"}'
+        values: '0+100x160 16000+95x80'
+      - series: 'traefik_router_requests_total{router="shop-shop-browse-3247@kubernetescrd", code="503"}'
+        values: '0x160 0+5x80'
+      # Old product links: 404s are the customer's problem and are not counted.
+      - series: 'traefik_router_requests_total{router="shop-shop-browse-3247@kubernetescrd", code="404"}'
+        values: '0+4x240'
+    alert_rule_test:
+      - eval_time: 46m
+        alertname: BrowseAvailabilityBurnFast
+        exp_alerts: []
+      - eval_time: 54m
+        alertname: BrowseAvailabilityBurnFast
+        exp_alerts:
+          - exp_labels: { severity: page, domain: shop, slo: SLO-4, journey: browse }
+            exp_annotations: &browse_availability
+              summary: Product pages are failing for customers
+              description: More than 1.44 % of product page requests failed over both the last 5 and 30 minutes (objective 99.9 % succeed).
+              runbook_url: docs/runbooks/browse-availability.md
+
+  # G2. Lots of 404 noise (old links) and no 5xx: never a page.
+  - name: "G2: 4xx noise never pages browse"
+    interval: 15s
+    input_series:
+      - series: 'traefik_router_requests_total{router="shop-shop-browse-3247@kubernetescrd", code="200"}'
+        values: '0+100x200'
+      - series: 'traefik_router_requests_total{router="shop-shop-browse-3247@kubernetescrd", code="404"}'
+        values: '0+50x200'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BrowseAvailabilityBurnFast
+        exp_alerts: []
+
+  # ---------------------------------------------------------------------------
+  # H. SLO-3, burn-rate branch: 6 paid orders per 15 s; after 40 min half of them
+  # are late and the oldest waiting order ages past 5 min.
+  - name: "H: sustained late confirmations page (burn branch)"
+    interval: 15s
+    input_series:
+      - series: 'faultline_orders_paid_total'
+        values: '0+6x240'
+      - series: 'faultline_orders_late_total'
+        values: '0x160 0+3x80'
+      - series: 'faultline_orders_oldest_unconfirmed_age_seconds'
+        values: '1x160 0+15x80'
+      - series: 'pg_up'
+        values: '1x240'
+    alert_rule_test:
+      - eval_time: 46m
+        alertname: OrderConfirmationDelayed
+        exp_alerts: []
+      - eval_time: 54m
+        alertname: OrderConfirmationDelayed
+        exp_alerts:
+          - exp_labels: { severity: page, domain: shop, slo: SLO-3, journey: order-confirmation }
+            exp_annotations: &order_confirmation
+              summary: Paid orders are not being confirmed
+              description: Customers paid but their orders are not confirmed in time (objective 99 % within 2 minutes), and the oldest has waited more than 5 minutes.
+              runbook_url: docs/runbooks/order-confirmation.md
+
+  # H2. Late orders but nobody is waiting now (the backlog already cleared, age 0):
+  # the supporting condition is false, so no page.
+  - name: "H2: late ratio without a waiting customer does not page"
+    interval: 15s
+    input_series:
+      - series: 'faultline_orders_paid_total'
+        values: '0+6x240'
+      - series: 'faultline_orders_late_total'
+        values: '0x160 0+3x80'
+      - series: 'faultline_orders_oldest_unconfirmed_age_seconds'
+        values: '0x240'
+      - series: 'pg_up'
+        values: '1x240'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: OrderConfirmationDelayed
+        exp_alerts: []
+
+  # H3. Low-traffic branch: no new orders at all, but one paid order has been waiting
+  # for more than 5 minutes. A customer waiting that long is a symptom at any traffic.
+  - name: "H3: one order waiting > 5 min pages even at low traffic (age branch)"
+    interval: 15s
+    input_series:
+      - series: 'faultline_orders_paid_total'
+        values: '500x80'
+      - series: 'faultline_orders_late_total'
+        values: '0x20 1x60'
+      - series: 'faultline_orders_oldest_unconfirmed_age_seconds'
+        values: '0+15x80'
+      - series: 'pg_up'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: OrderConfirmationDelayed
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: OrderConfirmationDelayed
+        exp_alerts:
+          - exp_labels: { severity: page, domain: shop, slo: SLO-3, journey: order-confirmation }
+            exp_annotations: *order_confirmation
+
+  # ---------------------------------------------------------------------------
+  # I. The orders query returns nothing. With the database up, Faultline is blind
+  # (platform). With the database down, that is a real shop failure: PostgresDown
+  # (shop warning), and SLIMissing stays quiet.
+  - name: "I1: SLO-3 data missing while the DB is up: SLIMissing (platform)"
+    interval: 15s
+    input_series:
+      - series: 'pg_up'
+        values: '1x60'
+      # Healthy background: the edge SLI sources are present.
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="201"}'
+        values: '0+24x60'
+      - series: 'traefik_router_requests_total{router="shop-shop-browse-3247@kubernetescrd", code="200"}'
+        values: '0+100x60'
+      - series: 'up{job="kube-system/traefik"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SLIMissing
+        exp_alerts:
+          - exp_labels: { severity: critical, domain: platform, sli: order-confirmation }
+            exp_annotations: &missing_orders
+              summary: Order-confirmation SLI data is missing
+              description: The orders query in postgres_exporter returned nothing for 3 minutes while the database is not known to be down. The drill pauses; this is not part of any scenario.
+  - name: "I2: SLO-3 data missing because the DB is down: PostgresDown (shop), no SLIMissing"
+    interval: 15s
+    input_series:
+      - series: 'pg_up'
+        values: '0x60'
+      # Healthy background: the edge SLI sources are present.
+      - series: 'traefik_router_requests_total{router="shop-shop-checkout-87d0@kubernetescrd", code="201"}'
+        values: '0+24x60'
+      - series: 'traefik_router_requests_total{router="shop-shop-browse-3247@kubernetescrd", code="200"}'
+        values: '0+100x60'
+      - series: 'up{job="kube-system/traefik"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SLIMissing
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels: { severity: warning, domain: shop }
+            exp_annotations: &postgres_down
+              summary: PostgreSQL is not answering
+              description: postgres_exporter cannot connect to the shop database.
+
+  # ---------------------------------------------------------------------------
+  # J. k6 expects 4 sessions/s but starts only 1/s: the simulator is broken, not
+  # the shop (platform). At the expected rate: silence.
+  - name: "J1: k6 sending far less than its profile expects: TrafficGeneratorDegraded"
+    interval: 15s
+    input_series:
+      - series: 'k6_iterations_total{scenario="buyers"}'
+        values: '0+15x60'
+      - series: 'k6_faultline_expected_sessions_per_second{scenario="buyers"}'
+        values: '4x60'
+      - series: 'k6_faultline_expected_sessions_per_second{scenario="browsers"}'
+        values: '4x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TrafficGeneratorDegraded
+        exp_alerts:
+          - exp_labels: { severity: critical, domain: platform }
+            exp_annotations: &traffic_degraded
+              summary: Simulated customers are not sending traffic
+              description: k6 started fewer than half the sessions its profile expects (or sends no metrics). Low traffic now is a Faultline problem, not a shop problem.
+  - name: "J2: k6 at its expected rate: no TrafficGeneratorDegraded"
+    interval: 15s
+    input_series:
+      - series: 'k6_iterations_total{scenario="buyers"}'
+        values: '0+24x60'
+      - series: 'k6_iterations_total{scenario="browsers"}'
+        values: '0+36x60'
+      - series: 'k6_faultline_expected_sessions_per_second{scenario="buyers"}'
+        values: '4x60'
+      - series: 'k6_faultline_expected_sessions_per_second{scenario="browsers"}'
+        values: '4x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: TrafficGeneratorDegraded
+        exp_alerts: []

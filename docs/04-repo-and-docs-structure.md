@@ -1,11 +1,12 @@
 # 04 — Repository Blueprint & Documentation Index
 
-> **Status:** Review · **Version:** v0.4 · **Round:** 4 · **Date:** 2026-11-25
+> **Status:** Review · **Version:** v0.5 · **Round:** 9 · **Date:** 2026-12-02
 > **Related:** [01](01-vision-and-prod-feel.md) · [02](02-architecture.md) · [03](03-scenarios-and-oncall-flow.md) · [05](05-iteration-log.md) · [guides/ai-diagnostics](guides/ai-diagnostics.md)
 > **Decisions referenced:** D-015, D-017, D-024, D-035, D-037, D-039 (Locked), D-040, D-042, D-043
 > **Round 2 changes:** §6 CI gates extended (6-question schema, hint lint, alert-integrity tests, platform resilience tests) · `debrief/` folder added to each scenario
 > **Round 3 changes (Architecture Review):** §4 header convention and status vocabulary aligned with 05 (D-039) · §5 spoiler policy locked: public repo + spoiler warnings (D-037) · §6 new CI gates (connection budget, pre-flight timing, SLI-source lint) · §1 `blackbox/` and budget script added
 > **Round 4 changes (AI Diagnostics):** §1 diagnostics manifests, calibration suite, dashboard, guide · §2 ownership row · §3 index row · §6 diagnostics CI gates (D-040, D-042, D-043)
+> **Round 9 changes (P1c, P1d built):** §1 layout matches what exists: `load-tests/checks|tests`, `monitoring/postgres-exporter`, `monitoring/grafana/build_dashboards.py`, `infra/k8s/base/{edge,observability,traffic}` (D-057)
 
 ---
 
@@ -43,7 +44,9 @@ faultline/
 ├── load-tests/                  # Simulated customers (k6) — deployed to ns: traffic
 │   ├── README.md
 │   ├── lib/                     # Customer behaviors: browse, cart, checkout, retry, abandon
-│   ├── profiles/                # baseline.js, campaign-coupons.js, checkout-burst.js
+│   ├── profiles/                # baseline.js (R8); later: campaign-coupons.js, checkout-burst.js
+│   ├── checks/                  # egress.js: the network fence check (A-06, R8)
+│   ├── tests/                   # unit.js: offline tests for caps and curve (not deployed)
 │   └── limits.json              # Hard caps (max VUs, max RPS, max duration) read by every profile
 │
 ├── faults/                      # PLANE C — Drill engine + scenario definitions
@@ -70,7 +73,9 @@ faultline/
 │   │   └── tests/               # promtool unit tests for every rule
 │   ├── alertmanager/            # Routing: page vs warning; receivers (pager, optional chat)
 │   ├── blackbox/                # Synthetic journey probes (02 §4.3.1)
-│   ├── grafana/dashboards/      # impact-board.json, shop-overview.json, postgres.json, rabbitmq.json, debrief.json, ai-diagnostics.json (R4)
+│   ├── postgres-exporter/       # queries.yaml: the SLO-3 query on the orders table (R9)
+│   ├── grafana/build_dashboards.py  # generates grafana/dashboards/*.json (R9)
+│   ├── grafana/dashboards/      # slo.json (impact board), shop.json, platform.json (R9); later: debrief.json, ai-diagnostics.json (R4)
 │   └── loki/                    # Loki + Alloy config
 │
 ├── infra/                       # How everything is deployed
@@ -78,6 +83,9 @@ faultline/
 │   ├── k3d/                     # Cluster config, audit-policy.yaml, registry
 │   ├── k8s/
 │   │   ├── base/                # Kustomize: namespaces, RBAC, NetworkPolicies, workloads
+│   │   │   ├── shop/ traffic/   # Plane A workloads; traffic = k6 + NetworkPolicies (R8)
+│   │   │   ├── edge/            # Traefik HelmChartConfig: router metrics, SLO buckets (R9)
+│   │   │   ├── observability/   # blackbox-exporter + Probe objects (R9)
 │   │   │   └── diagnostics/     # k8sgpt serve + optional ollama, diagnostics SA (read-only), NetworkPolicies (D-040)
 │   │   └── overlays/            # local/, ci/ (smaller), aws/
 │   ├── helm-values/             # kube-prometheus-stack, loki, rabbitmq (pinned versions)

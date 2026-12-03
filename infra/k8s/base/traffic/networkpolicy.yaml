@@ -1,0 +1,48 @@
+# k6 can reach the shop's edge and nothing else (02 §3.3, A-06).
+# Enforced by the NetworkPolicy controller built into k3s, not by k6 config, so a
+# typo in a script cannot turn into load on a real website.
+# Checked by scripts/traffic.sh with load-tests/checks/egress.js.
+
+# 1. Nothing in or out of ns traffic unless a policy below allows it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# 2. k6 may resolve names, send requests to the Traefik ingress, and push its own
+#    metrics to Prometheus. Ports are the pods' container ports (policies are
+#    checked after the Service has picked a pod).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: k6-egress
+spec:
+  podSelector:
+    matchLabels: { app: k6 }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: kube-dns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: traefik }
+      ports:
+        - { protocol: TCP, port: 8000 }   # Traefik entrypoint "web"
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: observability }
+          podSelector:
+            matchLabels: { app.kubernetes.io/name: prometheus }
+      ports:
+        - { protocol: TCP, port: 9090 }   # remote write, metrics only (D-056)

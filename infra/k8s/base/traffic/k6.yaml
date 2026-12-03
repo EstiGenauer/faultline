@@ -1,0 +1,77 @@
+# Simulated customers (ns: traffic, hidden from the learner, D-019).
+# One k6 process runs the baseline profile. It runs CYCLES simulated days, exits,
+# and Kubernetes starts it again. The curve follows the wall clock, so the
+# restart is seamless, and k6's memory never grows for long.
+# The scripts come from the ConfigMap k6-scripts, which scripts/traffic.sh builds
+# from load-tests/. A change to them restarts the pod (annotation set by the script).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: k6
+  labels: { app: k6, app.kubernetes.io/part-of: faultline }
+spec:
+  replicas: 1                     # never two baselines at once: that would double the load
+  strategy: { type: Recreate }
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: { app: k6 }
+  template:
+    metadata:
+      labels: { app: k6, app.kubernetes.io/part-of: faultline }
+    spec:
+      automountServiceAccountToken: false   # k6 has no business with the Kubernetes API
+      terminationGracePeriodSeconds: 40     # k6 lets running sessions finish (gracefulStop 30 s)
+      containers:
+        - name: k6
+          image: grafana/k6:2.4.0
+          args:
+            - run
+            - --no-usage-report
+            - --out=experimental-prometheus-rw
+            - /scripts/profiles/baseline.js
+          env:
+            # Customers go through the edge, like real ones: the Traefik Service, with the
+            # shop's Host header, so every request hits the per-journey routers (03 §1.4).
+            - name: BASE_URL
+              value: http://traefik.kube-system.svc.cluster.local
+            - name: SHOP_HOST
+              value: shop.localhost
+            - name: CYCLES
+              value: "2"
+            # k6's own metrics go to Prometheus (TrafficGeneratorDegraded, 02 §4.3.1).
+            # prometheus-operated is the stable Service the operator creates.
+            - name: K6_PROMETHEUS_RW_SERVER_URL
+              value: http://prometheus-operated.observability.svc.cluster.local:9090/api/v1/write
+            - name: K6_PROMETHEUS_RW_PUSH_INTERVAL
+              value: 15s
+            - name: K6_PROMETHEUS_RW_TREND_STATS
+              value: p(95),p(99)
+          resources:
+            requests: { cpu: 100m, memory: 96Mi }
+            limits: { memory: 384Mi }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 12345              # the image's k6 user; explicit so runAsNonRoot can verify it
+            runAsGroup: 12345
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 64Mi }
+        - name: scripts
+          configMap:
+            name: k6-scripts
+            # ConfigMap keys cannot contain "/", so traffic.sh flattens paths
+            # (lib/customer.js -> lib.customer.js). Every file in load-tests/ must be
+            # listed here; scripts/traffic.sh fails if one is missing.
+            items:
+              - { key: limits.json, path: limits.json }
+              - { key: lib.config.js, path: lib/config.js }
+              - { key: lib.curve.js, path: lib/curve.js }
+              - { key: lib.customer.js, path: lib/customer.js }
+              - { key: profiles.baseline.js, path: profiles/baseline.js }
+              - { key: checks.egress.js, path: checks/egress.js }

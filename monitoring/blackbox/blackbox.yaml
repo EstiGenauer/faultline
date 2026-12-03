@@ -1,0 +1,33 @@
+# Synthetic journey probes (02 §2.2, §4.3.1). They decide whether a journey is
+# reachable when real traffic is too thin for a valid burn rate (ShopJourneyUnreachable).
+# Every probe goes through the edge like a customer, with X-Faultline-Probe: 1, so
+# Traefik routes it to the separate shop-probe router and it never counts in a
+# customer SLI. Probes never create data.
+modules:
+  shop_browse:
+    prober: http
+    timeout: 5s
+    http:
+      method: GET
+      headers:
+        Host: shop.localhost
+        X-Faultline-Probe: "1"
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ['"products"']
+      preferred_ip_protocol: ip4
+  # Checkout cannot be probed with a real purchase. A checkout for a cart that does
+  # not exist still crosses the edge, the api and a database read, and must answer
+  # 404 CartNotFound. Anything else (5xx, timeout, 429) means customers cannot pay.
+  shop_checkout:
+    prober: http
+    timeout: 5s
+    http:
+      method: POST
+      headers:
+        Host: shop.localhost
+        X-Faultline-Probe: "1"
+        Content-Type: application/json
+      body: '{"cart_id": "synthetic-probe-no-such-cart"}'
+      valid_status_codes: [404]
+      fail_if_body_not_matches_regexp: ['CartNotFound']
+      preferred_ip_protocol: ip4

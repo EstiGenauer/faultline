@@ -1,0 +1,77 @@
+# postgres_exporter: PostgreSQL health metrics plus the SLO-3 SLI query
+# (monitoring/postgres-exporter/queries.yaml, loaded from ConfigMap
+# postgres-exporter-queries by scripts/shop.sh). 1 DB connection (03 S2 budget).
+# pg_up is a shop signal (the database is down); the exporter's own scrape
+# target is a platform signal (02 §4.4).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-exporter
+  labels: { app: postgres-exporter, app.kubernetes.io/part-of: faultline }
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: { app: postgres-exporter }
+  template:
+    metadata:
+      labels: { app: postgres-exporter, app.kubernetes.io/part-of: faultline }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres-exporter
+          image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+          args:
+            - --extend.query-path=/etc/postgres-exporter/queries.yaml
+            - --no-collector.stat_bgwriter
+          ports:
+            - name: metrics
+              containerPort: 9187
+          env:
+            - name: DATA_SOURCE_URI
+              value: postgres:5432/shop?sslmode=disable&application_name=postgres-exporter
+            - name: DATA_SOURCE_USER
+              value: shop
+            - name: DATA_SOURCE_PASS
+              valueFrom:
+                secretKeyRef: { name: postgres-auth, key: password }
+          readinessProbe:
+            httpGet: { path: /metrics, port: metrics }
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 96Mi }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534              # nobody; explicit, the image names its user
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: queries, mountPath: /etc/postgres-exporter, readOnly: true }
+      volumes:
+        - name: queries
+          configMap: { name: postgres-exporter-queries }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-exporter
+  labels: { app: postgres-exporter }
+spec:
+  selector: { app: postgres-exporter }
+  ports:
+    - { name: metrics, port: 9187, targetPort: metrics }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: postgres-exporter
+  labels: { app: postgres-exporter }
+spec:
+  selector:
+    matchLabels: { app: postgres-exporter }
+  endpoints:
+    - port: metrics
+      interval: 30s
+      scrapeTimeout: 20s

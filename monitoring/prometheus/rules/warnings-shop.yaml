@@ -1,0 +1,102 @@
+# Shop warnings and info: domain=shop, never severity=page (D-007, D-025, 03 §1.2).
+# Cause-level signals (pool, queue, restarts, slow queries) help diagnosis and show
+# up on dashboards. Some of them fire during normal operation on purpose (background
+# noise, 03 §5): telling signal from noise is part of on-call.
+groups:
+  - name: shop-traffic-info
+    interval: 15s
+    rules:
+      # Below the traffic guard the burn-rate page is silent by design; the synthetic
+      # probe takes over (ShopJourneyUnreachable). Info only.
+      - alert: SLILowTraffic
+        expr: sli:checkout_avail_valid:increase5m < 150 or sli:checkout_avail_valid:increase30m < 900
+        for: 5m
+        labels: { severity: info, domain: shop, journey: checkout }
+        annotations:
+          summary: Too few checkouts for error-rate statistics
+          description: Fewer than 150 checkouts in 5 min (or 900 in 30 min). Checkout burn-rate pages are suspended; the synthetic probe watches reachability.
+      - alert: SLILowTraffic
+        expr: sli:browse_avail_valid:increase5m < 600 or sli:browse_avail_valid:increase30m < 3600
+        for: 5m
+        labels: { severity: info, domain: shop, journey: browse }
+        annotations:
+          summary: Too few product page views for error-rate statistics
+          description: Fewer than 600 requests in 5 min (or 3600 in 30 min). Browse burn-rate pages are suspended; the synthetic probe watches reachability.
+      - alert: SLILowTraffic
+        expr: sli:order_paid:increase5m < 20 or sli:order_paid:increase30m < 120
+        for: 5m
+        labels: { severity: info, domain: shop, journey: order-confirmation }
+        annotations:
+          summary: Too few paid orders for confirmation statistics
+          description: Fewer than 20 paid orders in 5 min (or 120 in 30 min). Order confirmation pages only on the age of the oldest waiting order.
+
+  - name: shop-warnings
+    interval: 30s
+    rules:
+      - alert: PostgresDown
+        expr: max(pg_up) == 0
+        for: 1m
+        labels: { severity: warning, domain: shop }
+        annotations:
+          summary: PostgreSQL is not answering
+          description: postgres_exporter cannot connect to the shop database.
+
+      # Background noise on purpose: the 15-minute finance report runs ~45 s (03 §5).
+      # max_over_time keeps one scraped observation visible for a minute.
+      - alert: PostgresSlowQueries
+        expr: max(max_over_time(pg_stat_activity_max_tx_duration{datname="shop", state="active"}[1m])) > 10
+        labels: { severity: warning, domain: shop }
+        annotations:
+          summary: Long-running query in the shop database
+          description: 'A transaction has been active for {{ $value | humanizeDuration }}.'
+
+      - alert: PostgresConnectionsHigh
+        expr: sum(pg_stat_activity_count{datname="shop"}) > 30
+        for: 2m
+        labels: { severity: warning, domain: shop }
+        annotations:
+          summary: The shop database is close to its connection limit
+          description: '{{ $value }} connections open (37 usable).'
+
+      - alert: DBPoolSaturationHigh
+        expr: |
+          max by (pod) (db_pool_in_use{namespace="shop"} / db_pool_size{namespace="shop"}) > 0.8
+        for: 3m
+        labels: { severity: warning, domain: shop }
+        annotations:
+          summary: 'Connection pool almost full in {{ $labels.pod }}'
+          description: '{{ $value | humanizePercentage }} of the pool is checked out.'
+
+      - alert: QueueRedeliveryRateHigh
+        expr: sum by (queue) (rate(rabbitmq_queue_messages_redelivered_total{namespace="shop"}[2m])) > 1
+        for: 2m
+        labels: { severity: warning, domain: shop }
+        annotations:
+          summary: 'Messages on {{ $labels.queue }} are being redelivered'
+          description: '{{ $value | humanize }} redeliveries per second.'
+
+      - alert: PodRestartsHigh
+        expr: sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace="shop"}[30m])) >= 3
+        for: 1m
+        labels: { severity: warning, domain: shop }
+        annotations:
+          summary: '{{ $labels.pod }} keeps restarting'
+          description: '{{ $value | humanize }} restarts in 30 minutes.'
+
+      - alert: PaymentsSimLatencyElevated
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(payment_request_duration_seconds_bucket{namespace="shop"}[5m]))) > 0.5
+        for: 5m
+        labels: { severity: warning, domain: shop }
+        annotations:
+          summary: The payment provider is slow
+          description: '95th percentile of payment calls: {{ $value | humanizeDuration }}.'
+
+      - alert: ShopTargetDown
+        # The exporter's own scrape is a platform signal (02 §4.4): SLISourceScrapeFailing.
+        expr: up{namespace="shop", job!="postgres-exporter"} == 0
+        for: 2m
+        labels: { severity: warning, domain: shop }
+        annotations:
+          summary: 'Prometheus cannot scrape {{ $labels.job }} ({{ $labels.pod }})'
+          description: A shop component's metrics endpoint is not answering.

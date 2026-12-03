@@ -9,7 +9,7 @@ endif
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
-.PHONY: help up down status shop test grafana-password audit-tail cache-clean
+.PHONY: help up down status green-check shop traffic monitoring test grafana-password audit-tail cache-clean
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-18s %s\n", $$1, $$2}'
@@ -23,10 +23,19 @@ down: ## Delete the cluster
 status: ## Health of the cluster and each plane
 	@bash scripts/status.sh
 
+green-check: ## P1 exit check: pages and SLIs over the last 24 h (WINDOW=2h for less)
+	@bash scripts/green-check.sh
+
 shop: ## Build (if needed) and deploy only the shop (Plane A)
 	@bash scripts/shop.sh
 
-test: ## Run the shop api + worker unit tests (creates app/api/.venv on first run)
+traffic: ## Deploy the simulated customers (k6) and check their network fence
+	@bash scripts/traffic.sh
+
+monitoring: ## Load edge metrics, journey probes, alert rules and dashboards
+	@bash scripts/monitoring.sh
+
+test: ## Run the api, worker and k6 unit tests (creates app/api/.venv on first run)
 	@bash scripts/test.sh
 
 grafana-password: ## Print the Grafana admin password

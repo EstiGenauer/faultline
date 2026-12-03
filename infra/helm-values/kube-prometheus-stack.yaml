@@ -29,11 +29,57 @@ prometheus:
     serviceMonitorSelectorNilUsesHelmValues: false
     podMonitorSelectorNilUsesHelmValues: false
     ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false     # blackbox journey probes (Probe objects)
+    # Evaluate rules every 15 s (02 §2.2); the scrape interval is 30 s by default here.
+    evaluationInterval: 15s
+    scrapeInterval: 15s
+    # k6 cannot be scraped: it pushes its metrics with remote write (D-056).
+    # Only ns traffic may reach port 9090 for this (infra/k8s/base/traffic/networkpolicy.yaml).
+    enableRemoteWriteReceiver: true
     resources:
       requests: { cpu: 200m, memory: 400Mi }
       limits: { memory: 1Gi }
 
 alertmanager:
+  # Routing by domain (02 §4.4, D-027): shop alerts belong to the learner, platform
+  # alerts (Faultline's own health, and every alert without a domain label, such as
+  # the chart's default Kubernetes rules) never reach the learner as an incident.
+  # Receivers are empty until the pager and the controller exist (P2); the routes
+  # are already here so the 24 h run (P1e) proves what each alert would do.
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: platform
+      group_by: [alertname, domain, journey]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        # Heartbeat for the controller's dead-man switch (02 §4.5 PF-3).
+        - receiver: watchdog
+          matchers: ['alertname="Watchdog"']
+          group_wait: 0s
+          group_interval: 30s
+          repeat_interval: 30s
+        - receiver: learner-pager
+          matchers: ['domain="shop"', 'severity="page"']
+          group_wait: 10s
+          group_interval: 1m
+          repeat_interval: 30m
+        - receiver: learner-dashboard
+          matchers: ['domain="shop"']
+        - receiver: platform
+          matchers: ['domain="platform"']
+    inhibit_rules:
+      # While the shop's database is down, its SLO-3 series are missing for a real reason.
+      - source_matchers: ['alertname="PostgresDown"']
+        target_matchers: ['alertname="SLIMissing"', 'sli="order-confirmation"']
+    receivers:
+      - name: platform           # P2: faultline-controller (pause the drill)
+      - name: watchdog           # P2: faultline-controller dead-man timer
+      - name: learner-pager      # P2: faultline pager -> faultline watch
+      - name: learner-dashboard  # warnings and info: shown on dashboards only
   alertmanagerSpec:
     resources:
       requests: { cpu: 20m, memory: 32Mi }

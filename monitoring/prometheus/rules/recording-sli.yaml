@@ -1,0 +1,82 @@
+# SLI recording rules (03 §1.4, D-033). Page rules read only these series.
+#
+# Where each SLI is measured:
+#   SLO-1, SLO-2, SLO-4: at the edge, per Traefik router (one IngressRoute per journey, D-049).
+#     Traefik names a CRD router <namespace>-<ingressroute>-<hash>@kubernetescrd, so the
+#     rules select it with a regex (D-048).
+#   SLO-3: in the database, from the orders table (monitoring/postgres-exporter/queries.yaml).
+#
+# Response classes (03 §1.4):
+#   availability  valid = 2xx, 3xx, 5xx, 429      bad = 5xx, 429      (other 4xx excluded)
+#   latency       valid = 2xx, 3xx, 499           good = 2xx/3xx in <= 0.8 s
+#
+# "or vector(0)" keeps a numerator at 0 when no bad response has ever been seen (no
+# series exists yet), so dashboards show 0 % instead of a gap. Denominators have no
+# such fallback on purpose: if the edge metrics are missing entirely, the valid
+# count is absent (not 0), so neither SLILowTraffic nor ShopJourneyUnreachable (shop)
+# fires, and SLIMissing (platform) takes over: "data absent = Faultline is blind"
+# (02 §4.3.1). A ratio over zero traffic is NaN, which never crosses a threshold,
+# and the traffic guards in the page rules stop thin data from paging.
+groups:
+  - name: sli-checkout
+    interval: 15s
+    rules:
+      # ---- SLO-1 checkout availability ----
+      - record: sli:checkout_avail_valid:increase5m
+        expr: sum(increase(traefik_router_requests_total{router=~"shop-shop-checkout-.*@kubernetescrd", code=~"[23]..|5..|429"}[5m]))
+      - record: sli:checkout_avail_valid:increase30m
+        expr: sum(increase(traefik_router_requests_total{router=~"shop-shop-checkout-.*@kubernetescrd", code=~"[23]..|5..|429"}[30m]))
+      - record: sli:checkout_avail_bad:ratio5m
+        expr: |
+          (sum(increase(traefik_router_requests_total{router=~"shop-shop-checkout-.*@kubernetescrd", code=~"5..|429"}[5m])) or vector(0))
+          / sli:checkout_avail_valid:increase5m
+      - record: sli:checkout_avail_bad:ratio30m
+        expr: |
+          (sum(increase(traefik_router_requests_total{router=~"shop-shop-checkout-.*@kubernetescrd", code=~"5..|429"}[30m])) or vector(0))
+          / sli:checkout_avail_valid:increase30m
+
+      # ---- SLO-2 checkout latency (exact bucket le="0.8", never histogram_quantile) ----
+      - record: sli:checkout_latency_valid:increase5m
+        expr: sum(increase(traefik_router_request_duration_seconds_count{router=~"shop-shop-checkout-.*@kubernetescrd", code=~"[23]..|499"}[5m]))
+      - record: sli:checkout_latency_valid:increase30m
+        expr: sum(increase(traefik_router_request_duration_seconds_count{router=~"shop-shop-checkout-.*@kubernetescrd", code=~"[23]..|499"}[30m]))
+      - record: sli:checkout_latency_good:increase5m
+        expr: sum(increase(traefik_router_request_duration_seconds_bucket{router=~"shop-shop-checkout-.*@kubernetescrd", code=~"[23]..", le="0.8"}[5m])) or vector(0)
+      - record: sli:checkout_latency_good:increase30m
+        expr: sum(increase(traefik_router_request_duration_seconds_bucket{router=~"shop-shop-checkout-.*@kubernetescrd", code=~"[23]..", le="0.8"}[30m])) or vector(0)
+      - record: sli:checkout_latency_bad:ratio5m
+        expr: 1 - (sli:checkout_latency_good:increase5m / sli:checkout_latency_valid:increase5m)
+      - record: sli:checkout_latency_bad:ratio30m
+        expr: 1 - (sli:checkout_latency_good:increase30m / sli:checkout_latency_valid:increase30m)
+
+  - name: sli-browse
+    interval: 15s
+    rules:
+      # ---- SLO-4 browse availability ----
+      - record: sli:browse_avail_valid:increase5m
+        expr: sum(increase(traefik_router_requests_total{router=~"shop-shop-browse-.*@kubernetescrd", code=~"[23]..|5..|429"}[5m]))
+      - record: sli:browse_avail_valid:increase30m
+        expr: sum(increase(traefik_router_requests_total{router=~"shop-shop-browse-.*@kubernetescrd", code=~"[23]..|5..|429"}[30m]))
+      - record: sli:browse_avail_bad:ratio5m
+        expr: |
+          (sum(increase(traefik_router_requests_total{router=~"shop-shop-browse-.*@kubernetescrd", code=~"5..|429"}[5m])) or vector(0))
+          / sli:browse_avail_valid:increase5m
+      - record: sli:browse_avail_bad:ratio30m
+        expr: |
+          (sum(increase(traefik_router_requests_total{router=~"shop-shop-browse-.*@kubernetescrd", code=~"5..|429"}[30m])) or vector(0))
+          / sli:browse_avail_valid:increase30m
+
+  - name: sli-order-confirmation
+    interval: 15s
+    rules:
+      # ---- SLO-3 order confirmation freshness (DB-sourced) ----
+      - record: sli:order_paid:increase5m
+        expr: sum(increase(faultline_orders_paid_total[5m]))
+      - record: sli:order_paid:increase30m
+        expr: sum(increase(faultline_orders_paid_total[30m]))
+      - record: sli:order_late:ratio5m
+        expr: (sum(increase(faultline_orders_late_total[5m])) or vector(0)) / sli:order_paid:increase5m
+      - record: sli:order_late:ratio30m
+        expr: (sum(increase(faultline_orders_late_total[30m])) or vector(0)) / sli:order_paid:increase30m
+      - record: sli:order_oldest_unconfirmed_age:seconds
+        expr: max(faultline_orders_oldest_unconfirmed_age_seconds)

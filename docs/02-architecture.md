@@ -1,11 +1,13 @@
 # 02 — System Architecture & Control Plane Separation
 
-> **Status:** Review · **Version:** v0.4 · **Round:** 4 · **Date:** 2026-11-25
+> **Status:** Review · **Version:** v0.6 · **Round:** 9 · **Date:** 2026-12-02
 > **Related:** [01-vision](01-vision-and-prod-feel.md) · [03-scenarios](03-scenarios-and-oncall-flow.md) · [04-repo](04-repo-and-docs-structure.md) · [05-iteration-log](05-iteration-log.md) · [guides/ai-diagnostics](guides/ai-diagnostics.md)
-> **Decisions referenced:** D-002, D-003, D-004, D-005, D-009, D-010, D-012, D-014, D-016, D-019, D-020, D-021, D-025 … D-030 (Locked), D-033, D-034, D-036, D-038 (Locked), D-040, D-041, D-042, D-043
+> **Decisions referenced:** D-002, D-003, D-004, D-005, D-009, D-010, D-012, D-014, D-016, D-019, D-020, D-021, D-025 … D-030 (Locked), D-033, D-034, D-036, D-038 (Locked), D-040, D-041, D-042, D-043, D-056
 > **Round 2 changes:** §4 extended with Alerting Integrity (§4.2–§4.5) · §7 rewritten as Control-Plane Resilience
 > **Round 3 changes (Architecture Review):** §2.1 SLI sources + app language locked (D-036) · §4.3 / §4.3.1 `SLIMissing` vs `SLILowTraffic` split (A1) · §4.4 domain table updated · §4.5 PF-4 end-to-end delivery budget (A4) · §4.6 Watchdog independence (A4) · §7.1.1 ledger commit protocol (C1) · §7.2 lease state machine (C2) · §7.3 dedup layers (C3) + rollback precision (C4)
 > **Round 4 changes (AI Diagnostics):** **§2.4 AI Diagnostics (K8sGPT), new** (D-040 … D-043) · §2.3 `diagnostics` module + `faultline diag` commands · §3.2 `diagnostics` SA · §3.3 NetworkPolicy rows · §5.1 budget rows · §8 tech row · §9 A-09 … A-12
+> **Round 8 changes (P1c):** §3.3 `traffic` row: DNS + Prometheus remote write allowed (D-056)
+> **Round 9 changes (P1d):** §4.3.1 router selectors as regexes (D-048 verified), real Traefik job name · §2.2 Loki + Alloy move to the start of P2 (D-060)
 
 ---
 
@@ -93,7 +95,7 @@ The brief asked for two layers: Simulated Production and Observability & Inciden
 | Metrics | **Prometheus** via `kube-prometheus-stack` (trimmed) | Includes kube-state-metrics and node-exporter. Heavier than plain Prometheus but saves weeks. Retention **24 h**, scrape **15 s**, rule evaluation **15 s**. |
 | Synthetic probes | **blackbox-exporter** (in `observability`) | Probes each journey route through the ingress every 15 s (`probe_success{journey=…}`). Used to verify reachability when traffic is too low for a valid burn rate (§4.3.1). Probe requests carry `X-Faultline-Probe: 1`, and the edge SLIs exclude them through a separate router (`shop-probe`) so probes never dilute customer SLIs. |
 | Alerting | **Alertmanager** | Routes by **domain** (§4.4): `domain=shop, severity=page` → Faultline pager + optional chat webhook. `domain=shop, severity=warning` → dashboard / chat only. `domain=platform` → controller only, **never paged to the learner as an incident**. |
-| Logs | **Loki** + **Grafana Alloy** (collector) | Alloy is Grafana's current agent (Promtail is deprecated). Retention 24 h. |
+| Logs | **Loki** + **Grafana Alloy** (collector) | Alloy is Grafana's current agent (Promtail is deprecated). Retention 24 h. **Built at the start of P2** (D-060); until then `kubectl logs`. |
 | Dashboards | **Grafana**, provisioned as code, read-only | Impact Board · Shop Overview (RED per route) · PostgreSQL · RabbitMQ · Kubernetes Workloads · Debrief (post-drill only) |
 | Incident Ledger | Module of `faultline-controller`, SQLite on PVC | Logically Plane B, physically in `faultline-system` for isolation (D-010) |
 | Timeline & Post-mortem | Generated from the ledger by the controller | Rendered to Markdown under `drills/<drill-id>/` on the host (git-ignored) |
@@ -284,7 +286,7 @@ k3s ships an embedded NetworkPolicy controller. This is one reason for choosing 
 
 | From | Allowed to |
 |---|---|
-| `traffic` (k6) | **only** the `shop` ingress service. No other egress, including the internet. |
+| `traffic` (k6) | **only** the `shop` ingress (Traefik pods, port 8000), plus DNS and Prometheus remote write for k6's own metrics (port 9090, D-056). No other egress, including the internet. |
 | `shop` | within `shop` + DNS. No internet egress. |
 | `observability` | scrape all namespaces |
 | `faultline-system` | `shop`, `traffic`, `observability` APIs |
@@ -342,8 +344,8 @@ Every `severity=page` rule must satisfy **all** of these. `promtool` tests and a
 
 | Alert | Condition (illustrative PromQL) | `for` | Domain / severity | Effect |
 |---|---|---|---|---|
-| `SLIMissing{sli=…}` | The SLI's source series is absent or stale: `absent_over_time(traefik_router_requests_total{router="shop-checkout@kubernetescrd"}[3m])` **or** `up{job="traefik"} == 0`. For SLO-3: `absent_over_time(faultline_orders_paid_total[3m]) unless on() (pg_up == 0)` | 3m | **`platform`** | Drill **PAUSED** (§4.4) with the learner banner. Never a learner incident. |
-| `SLILowTraffic{journey=…}` | Valid events below the guard in the short **or** the long window, e.g. `sum(increase(traefik_router_requests_total{router="shop-checkout@kubernetescrd", code!~"4.."}[5m])) < 150` | 5m | `shop` / `info` | That journey's burn-rate page is suppressed by its own guard. Shown on dashboards. Not paged. |
+| `SLIMissing{sli=…}` | The SLI's source series is absent or stale: `absent_over_time(traefik_router_requests_total{router=~"shop-shop-checkout-.*@kubernetescrd"}[3m])` **or** `up{job="kube-system/traefik"} == 0`. For SLO-3: `absent_over_time(faultline_orders_paid_total[3m]) unless on() (pg_up == 0)` | 3m | **`platform`** | Drill **PAUSED** (§4.4) with the learner banner. Never a learner incident. |
+| `SLILowTraffic{journey=…}` | Valid events below the guard in the short **or** the long window, e.g. `sum(increase(traefik_router_requests_total{router=~"shop-shop-checkout-.*@kubernetescrd", code!~"4.."}[5m])) < 150` | 5m | `shop` / `info` | That journey's burn-rate page is suppressed by its own guard. Shown on dashboards. Not paged. |
 | `ShopJourneyUnreachable{journey=…}` | `SLILowTraffic` active **and** `avg_over_time(probe_success{journey=…}[3m]) < 0.5` (blackbox-exporter through the ingress, §2.2) | 2m | `shop` / **page** | Replaces burn-rate paging while traffic is too low for valid statistics |
 | `TrafficGeneratorDegraded` | k6 sent-request rate < 50 % of the active profile's expected rate (k6's own metrics in `traffic`) | 2m | **`platform`** | Low traffic caused by Faultline's simulated customers, not the shop → PAUSED |
 
