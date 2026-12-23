@@ -1,0 +1,44 @@
+# CI: runs the same checks as `make test` on GitHub's servers, on every push and PR.
+# Nothing here needs the k3d cluster.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:          # any PR, whatever branch it targets
+  workflow_dispatch:     # "Run workflow" button in the Actions tab
+
+# Least privilege: this workflow only reads the repo.
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the run that is still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests, alert rules, dashboards
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13 (same as the images)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            app/api/requirements-dev.txt
+            app/worker/requirements.txt
+
+      - name: Install k6 (load-test unit checks)
+        uses: grafana/setup-k6-action@v1
+
+      # Docker is preinstalled on ubuntu-latest, so scripts/test.sh runs promtool
+      # from the same Prometheus image the cluster uses.
+      - name: make test
+        run: make test
