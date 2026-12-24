@@ -2,7 +2,7 @@
 
 > **Status:** Living · **Version:** v0.10 · **Round:** 10 · **Date:** 2026-12-23
 > **Related:** [01](01-vision-and-prod-feel.md) · [02](02-architecture.md) · [03](03-scenarios-and-oncall-flow.md) · [04](04-repo-and-docs-structure.md) · [guides/ai-diagnostics](guides/ai-diagnostics.md)
-> **Decisions referenced:** all (D-001 … D-062)
+> **Decisions referenced:** all (D-001 … D-063)
 > **Round 3 changes (Architecture Review):** D-025 … D-032 promoted to Locked · D-033 … D-039 added (Locked) · Q-01, Q-06, Q-12 resolved · Round 3 entry with the 15-item traceability table (§4) · §1.1 status vocabulary aligned with 04 §4
 > **Round 4 changes (AI Diagnostics / K8sGPT):** D-040 … D-043 added · D-032 scope clarified (D-041) · Round 4 entry (§4) · Q-13 … Q-15 · A-09 … A-12 · R-07, R-08
 > **Round 5 changes (P0 built):** D-044, D-045, D-046 · Round 5 entry (§4) · A-05 validated · A-06 moved to P1
@@ -10,7 +10,7 @@
 > **Round 7 changes (P1b queue + worker built):** D-051 … D-054 · Round 7 entry (§4) · Q-16 · A-13 · A-02 partly measured
 > **Round 8 changes (P1c simulated customers written):** D-055, D-056 · Round 8 entry (§4) · A-06 test written (not yet run)
 > **Round 9 changes (P1c verified, P1d SLOs + dashboards built):** D-048 verified · D-057 … D-061 · Round 9 entry (§4) · A-06 validated · A-02 measured with traffic · Q-17
-> **Round 10 changes (CI):** D-062
+> **Round 10 changes (CI):** D-062, D-063
 
 This file is the **memory of the project**. Every piece of feedback, every new constraint and every realism tweak lands here first. Then it is applied to the affected docs. Nothing is silently changed or deleted.
 
@@ -122,6 +122,7 @@ This file is the **memory of the project**. Every piece of feedback, every new c
 | D-060 | 2026-12-02 / R9 | scope | **Loki + Alloy move from P1d to the start of P2.** P1's exit criterion is SLO alerts + dashboards + a 24 h green run; logs are needed by drills (PF-6, learner log search). Until then, logs are read with `kubectl logs` (JSON, `request_id`). | Measured R9 with traffic: the 3 k3d nodes use ~4.3 GB of the 7.6 GB Docker VM (observability 1.35 GB, shop 0.6 GB); Loki + Alloy would add ~0.4–0.5 GB and ~250 MB of downloads on a slow connection, on a laptop that is also used for other work | 02 §2.2, `monitoring/README.md` | P1 dashboards have no log panels | Proposed |
 | D-061 | 2026-12-02 / R9 | refinement | **The finance report is long enough to be seen: ~45 s of one CPU core every 15 min** (80,000 re-scans of ≤ 2,000 order lines; 60,000 took 33 s), `statement_timeout` 120 s, and the Job waits up to 60 s for the database before it runs. `PostgresSlowQueries` = active transaction > 10 s, held 1 min by `max_over_time`. | 03 §5 lists the report as a warning-level red herring, but at ~0.7 s no 30 s scrape ever saw it. Right after a cluster start the Job failed on DNS (`could not translate host name "postgres"`) → `KubeJobFailed` noise | `app/report-cron/finance-report.sql`, `infra/k8s/base/shop/report-cron.yaml`, `warnings-shop.yaml` | ~5 % of one core on average; must not move SLO-2 (checked in P1e) | Proposed |
 | D-062 | 2026-12-23 / R10 | addition | **CI = GitHub Actions running `make test`** (`.github/workflows/ci.yml`) on push to `main`, on every PR and on demand: api + worker pytest, k6 unit checks and profile guard, promtool rule check + tests, dashboard JSON check. Python 3.13 (same as the images), read-only token, newer push cancels the older run. | One command for local and CI, so they cannot drift; the learner's laptop does not need to run the cluster to know a change is green | `.github/workflows/ci.yml`, `README.md` | ~2–4 min per run on GitHub's runners, nothing on the laptop | **Locked** (verified 2026-12-23: first run on PR #4 green in 43 s, all four checks ran, none skipped) · actions bumped to `checkout@v5` / `setup-python@v6` (Node 20 deprecation) |
+| D-063 | 2026-12-23 / R10 | addition | **`make lint` = ruff + shellcheck + yamllint, a second parallel CI job.** Versions pinned in `requirements-lint.txt` (shellcheck via `shellcheck-py`, so it also runs on Windows without Docker). `ruff.toml`: E, W, F, I, B, UP, no line limit. `.yamllint.yaml`: syntax, duplicate keys, indentation and tabs only; pure style rules off. **Code inside released shop images is exempt from I and UP only** until its next tag (D-050: a tag is never rebuilt), real-bug rules still apply. | First run found one real bug (`cluster_exists`: `k3d … \| grep -q` under `pipefail` can SIGPIPE k3d and report a running cluster as missing, SC2337) and one dead variable in `build_dashboards.py`; the rest was style. Default yamllint gave 634 style-only warnings on working files | `ruff.toml`, `.yamllint.yaml`, `requirements-lint.txt`, `scripts/lint.sh`, `scripts/lib.sh`, `Makefile`, `ci.yml` | ~30 s per CI run; nothing on the laptop unless `make lint` | Proposed |
 
 ---
 

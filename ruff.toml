@@ -1,0 +1,31 @@
+# Python lint for CI and local use (D-063). Long lines are allowed (E501 off):
+# readable SQL, PromQL and dashboard text matter more than a column limit.
+# line-length is only the wrap width for sorted imports.
+target-version = "py313"
+line-length = 120
+extend-exclude = ["_lesson-tmp"]
+
+[lint]
+select = [
+  "E", "W",   # pycodestyle errors and warnings
+  "F",        # pyflakes: unused imports and variables, undefined names
+  "I",        # import order
+  "B",        # bugbear: likely bugs
+  "UP",       # pyupgrade: modern syntax for the target Python
+]
+ignore = ["E501"]
+
+[lint.isort]
+known-first-party = ["faultline_api", "worker"]
+
+[lint.per-file-ignores]
+# The dashboard generator lays panels out like a grid: `p.append(...); y += 1`
+# keeps each row and its height on one line.
+"monitoring/grafana/build_dashboards.py" = ["E702"]
+# Code inside released shop images (D-050: a tag is never rebuilt) keeps its
+# style until its next version: import order and pyupgrade only. Real-bug rules
+# (F, E, B) still apply. Remove each line when that image gets a new tag.
+"app/api/src/**" = ["I", "UP"]
+"app/email-sim/main.py" = ["I", "UP"]
+"app/payments-sim/main.py" = ["I", "UP"]
+"app/worker/worker.py" = ["I", "UP"]

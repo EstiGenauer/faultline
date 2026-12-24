@@ -65,7 +65,7 @@ def timeseries(title, targets, unit, x, y, w=12, h=8, desc="", threshold_line=No
     return {
         "type": "timeseries", "title": title, "description": desc, "datasource": DS,
         "gridPos": {"x": x, "y": y, "w": w, "h": h},
-        "targets": [target(e, l, chr(65 + i)) for i, (e, l) in enumerate(targets)],
+        "targets": [target(expr, legend, chr(65 + i)) for i, (expr, legend) in enumerate(targets)],
         "fieldConfig": {"defaults": defaults, "overrides": []},
         "options": {"legend": {"displayMode": "list", "placement": "bottom"},
                     "tooltip": {"mode": "multi", "sort": "desc"}},
@@ -104,7 +104,6 @@ def slo_dashboard() -> dict:
 
     y = 2
     p.append(row("Service level objectives (last 5 minutes)", y)); y += 1
-    pct = [(RED, None), (YELLOW, 0.95), (GREEN, 0.995)]
     p.append(stat("Checkout success", "1 - sli:checkout_avail_bad:ratio5m", "percentunit", 0, y, w=6,
                   steps=[(RED, None), (YELLOW, 0.95), (GREEN, 0.995)], decimals=2,
                   desc="SLO-1: 99.5 % of checkouts succeed (5xx and 429 count as failed; other 4xx are the customer's own error)."))
