@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -41,7 +41,7 @@ def make_client(handler=ok_provider, **over):
     app = create_app(settings(**over), payments_transport=httpx.MockTransport(handler), publisher=publisher)
     engine = app.state.db.engine
     metadata.create_all(engine)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with engine.begin() as conn:
         conn.execute(insert(products), [
             {"id": 1, "sku": "MUG-001", "name": "Mug", "price_cents": 1000},

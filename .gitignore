@@ -16,6 +16,7 @@ kubeconfig*
 __pycache__/
 *.pyc
 .venv/
+.ruff_cache/
 
 # Local scratch
 _lesson-tmp/

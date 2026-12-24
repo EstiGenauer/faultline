@@ -1,0 +1,22 @@
+# YAML lint for CI and local use (D-063). Catches what breaks Kubernetes, Helm,
+# Prometheus and Actions files (bad syntax, duplicate keys, mixed indentation,
+# tabs); style rules that only reformat working files are off.
+extends: default
+
+ignore: |
+  .venv/
+  **/.venv/
+  _lesson-tmp/
+
+rules:
+  line-length: disable
+  document-start: disable
+  braces: disable
+  brackets: disable
+  comments: disable
+  comments-indentation: disable
+  truthy:
+    check-keys: false        # GitHub Actions' `on:` key
+  indentation:
+    spaces: consistent
+    indent-sequences: whatever

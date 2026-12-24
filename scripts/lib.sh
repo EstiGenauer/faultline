@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Shared settings and helpers for Faultline scripts.
+# The settings below are used by the scripts that source this file, not here.
+# shellcheck disable=SC2034
 set -euo pipefail
 # Git Bash on Windows rewrites /unix/paths in arguments (breaks docker exec). Turn that off.
 export MSYS_NO_PATHCONV=1
@@ -37,5 +39,7 @@ require_tools() {
 }
 
 cluster_exists() {
-  k3d cluster list -o json 2>/dev/null | grep -q "\"name\": *\"${CLUSTER_NAME}\""
+  # Not `k3d ... | grep -q`: with pipefail, grep -q exiting early can SIGPIPE k3d
+  # and turn a match into a failure (SC2337).
+  grep -q "\"name\": *\"${CLUSTER_NAME}\"" <<<"$(k3d cluster list -o json 2>/dev/null)"
 }

@@ -9,7 +9,7 @@ endif
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
-.PHONY: help up down status green-check shop traffic monitoring test grafana-password audit-tail cache-clean
+.PHONY: help up down status green-check shop traffic monitoring test lint grafana-password audit-tail cache-clean
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-18s %s\n", $$1, $$2}'
@@ -37,6 +37,9 @@ monitoring: ## Load edge metrics, journey probes, alert rules and dashboards
 
 test: ## Run the api, worker and k6 unit tests (creates app/api/.venv on first run)
 	@bash scripts/test.sh
+
+lint: ## Lint Python (ruff), bash (shellcheck) and YAML (yamllint); no cluster needed
+	@bash scripts/lint.sh
 
 grafana-password: ## Print the Grafana admin password
 	@kubectl --context k3d-faultline -n observability get secret grafana-admin \
